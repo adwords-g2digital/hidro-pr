@@ -53,9 +53,20 @@ jobs:
           bye
           LFTP
 
-      - name: Conferir o site
+      - name: Conferir o site e o painel
         run: |
+          set -u
           sleep 5
-          code=$(curl -s -o /dev/null -w '%{http_code}' https://hidroprdesentupidora.com.br/)
-          echo "Página inicial respondeu HTTP $code"
-          [ "$code" = "200" ]
+          S=https://hidroprdesentupidora.com.br
+          falhou=0
+          checar() { # descrição, esperado, obtido
+            if [ "$2" = "$3" ]; then echo "OK   $1 ($3)"; else echo "::error::$1: esperado $2, veio $3"; falhou=1; fi
+          }
+          html=$(curl -s -A 'HidroPR-verificacao-publicacao' "$S/")
+          checar "Página inicial com registro de visita ativo" sim "$(echo "$html" | grep -qE 'HV_ID="[a-f0-9]{32}"' && echo sim || echo nao)"
+          checar "Painel /admin abre" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$S/admin/")"
+          checar "Arquivo de senha protegido" 403 "$(curl -s -o /dev/null -w '%{http_code}' "$S/admin/config.php")"
+          checar "Coleta de tempo na página" 204 "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' "$S/coleta.php")"
+          checar "Política de privacidade" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$S/politica-de-privacidade.html")"
+          checar "Banco não fica público" 404 "$(curl -s -o /dev/null -w '%{http_code}' "$S/_dados_antifraude/visitas.sqlite")"
+          exit $falhou
