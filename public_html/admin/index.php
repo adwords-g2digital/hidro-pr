@@ -134,6 +134,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $eu = usuario_por_id((int)$eu['id']);
                 $ehAdmin = $eu['funcao'] === 'admin';
             }
+        } elseif ($acao === 'salvar_area') {
+            $texto = trim(str_replace("\r", '', mb_substr((string)($_POST['cidades'] ?? ''), 0, 5000)));
+            hv_q("INSERT OR REPLACE INTO ajustes (chave, valor) VALUES ('area_cidades', ?)", [$texto]);
+            $msg = 'Área atendida salva.';
         } elseif ($acao === 'remover_usuario' && $alvo) {
             if ((int)$alvo['id'] === (int)$eu['id']) $erro = 'Você não pode remover o próprio usuário.';
             elseif ($alvo['funcao'] === 'admin' && qtd_admins() <= 1) $erro = 'É preciso ter pelo menos um Admin.';
@@ -149,7 +153,7 @@ function topo(string $titulo): void
 { ?><!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title><?= h($titulo) ?> · Hidro PR</title>
-<link rel="stylesheet" href="painel.css?v=5"></head><body>
+<link rel="stylesheet" href="painel.css?v=6"></head><body>
 <?php }
 
 if (!$logado) {
@@ -172,7 +176,7 @@ if (!$logado) {
 hv_limpar_antigos();
 $dias = in_array((int)($_GET['dias'] ?? 7), [1, 7, 30, 90], true) ? (int)($_GET['dias'] ?? 7) : 7;
 $desde = time() - $dias * 86400;
-$abasPermitidas = $ehAdmin ? ['ips', 'visitas', 'ajuda', 'conta'] : ['ips', 'visitas'];
+$abasPermitidas = $ehAdmin ? ['ips', 'visitas', 'campanhas', 'area', 'ajuda', 'conta'] : ['ips', 'visitas', 'campanhas'];
 $aba = in_array($_GET['aba'] ?? '', $abasPermitidas, true) ? $_GET['aba'] : 'ips';
 $ipDetalhe = filter_var($_GET['ip'] ?? '', FILTER_VALIDATE_IP) ?: '';
 
@@ -186,6 +190,17 @@ $r = hv_q("SELECT COUNT(*) total, SUM(origem='google_ads') ads, SUM(origem='orga
            FROM visitas WHERE ts >= ?", [$desde])->fetch();
 $ips = hv_analisar_ips($desde);
 $suspeitos = array_filter($ips, fn($i) => in_array($i['nivel'], ['alto', 'medio'], true));
+$susp = hv_ips_suspeitos($ips);
+$porDia = hv_cliques_por_dia(30, $dias === 30 ? $susp : hv_ips_suspeitos(hv_analisar_ips(time() - 30 * 86400)));
+$hojeDados = end($porDia);
+$res = ['ads' => 0, 'susp' => 0, 'conv' => 0, 'fora' => 0];
+foreach (hv_q("SELECT ip, (whatsapp+ligacao+formulario > 0) conv FROM visitas WHERE origem='google_ads' AND ts >= ?", [$desde]) as $v) {
+    $res['ads']++;
+    if (isset($susp[$v['ip']])) $res['susp']++;
+    if ($v['conv']) $res['conv']++;
+    if (hv_fora_area($v['ip'])) $res['fora']++;
+}
+$pct = fn(int $a, int $b) => $b > 0 ? number_format(100 * $a / $b, 0, ',', '') . '%' : '—';
 $naoChecados = (int)hv_q("SELECT COUNT(DISTINCT v.ip) FROM visitas v LEFT JOIN ip_info i ON i.ip=v.ip WHERE v.ts>=? AND v.origem='google_ads' AND i.ip IS NULL", [$desde])->fetchColumn();
 $nomesOrigem = ['google_ads' => 'Google Ads', 'organico' => 'Busca orgânica', 'direto' => 'Direto', 'rede_social' => 'Rede social', 'outro' => 'Outro site', 'interno' => 'Interno'];
 $url = fn(array $p) => '?' . http_build_query(array_merge(['dias' => $dias, 'aba' => $aba], $p));
@@ -205,22 +220,28 @@ topo('Painel'); ?>
 <?php if ($msg): ?><p class="alerta ok"><?= h($msg) ?></p><?php endif ?>
 <?php if ($erro): ?><p class="alerta erro"><?= h($erro) ?></p><?php endif ?>
 
+<?php if (in_array($aba, ['ips', 'visitas', 'campanhas'], true) && !$ipDetalhe): ?>
 <section class="cards">
-  <div><span><?= (int)$r['total'] ?></span>visitas</div>
-  <div><span><?= (int)$r['ads'] ?></span>cliques do Google Ads</div>
-  <div class="ruim"><span><?= count($suspeitos) ?></span>IPs suspeitos</div>
-  <div class="ruim"><span><?= (int)$r['semjs'] ?></span>visitas sem carregar a página (prováveis robôs)</div>
-  <div class="bom"><span><?= (int)$r['contatos'] ?></span>visitas que clicaram em WhatsApp/ligar</div>
+  <div><span><?= (int)$hojeDados[0] ?></span>cliques do anúncio hoje</div>
+  <div class="ruim"><span><?= (int)$hojeDados[1] ?> <small><?= $pct((int)$hojeDados[1], (int)$hojeDados[0]) ?></small></span>suspeitos hoje</div>
+  <div><span><?= $res['ads'] ?></span>cliques do anúncio no período</div>
+  <div class="ruim"><span><?= $res['susp'] ?> <small><?= $pct($res['susp'], $res['ads']) ?></small></span>cliques suspeitos no período</div>
+  <div class="bom"><span><?= $res['conv'] ?> <small><?= $pct($res['conv'], $res['ads']) ?></small></span>conversões do anúncio (WhatsApp, ligação ou formulário)</div>
+  <div class="ruim"><span><?= $res['fora'] ?> <small><?= $pct($res['fora'], $res['ads']) ?></small></span>cliques de fora da área atendida<?= hv_geo_disponivel() ? '' : ' (aguardando base de localização)' ?></div>
 </section>
+<?php include __DIR__ . '/grafico.php'; ?>
+<?php endif ?>
 
 <nav class="abas">
   <a href="<?= h($url(['aba' => 'ips', 'ip' => null])) ?>" class="<?= $aba === 'ips' && !$ipDetalhe ? 'ativo' : '' ?>">IPs suspeitos</a>
   <a href="<?= h($url(['aba' => 'visitas', 'ip' => null])) ?>" class="<?= $aba === 'visitas' ? 'ativo' : '' ?>">Todas as visitas</a>
+  <a href="<?= h($url(['aba' => 'campanhas', 'ip' => null])) ?>" class="<?= $aba === 'campanhas' ? 'ativo' : '' ?>">Campanhas e palavras</a>
   <?php if ($ehAdmin): ?>
+  <a href="<?= h($url(['aba' => 'area', 'ip' => null])) ?>" class="<?= $aba === 'area' ? 'ativo' : '' ?>">Área atendida</a>
   <a href="<?= h($url(['aba' => 'ajuda', 'ip' => null])) ?>" class="<?= $aba === 'ajuda' ? 'ativo' : '' ?>">Como usar</a>
   <a href="<?= h($url(['aba' => 'conta', 'ip' => null])) ?>" class="<?= $aba === 'conta' ? 'ativo' : '' ?>">Usuários e senha</a>
   <?php endif ?>
-  <?php if (in_array($aba, ['ips', 'visitas'], true) || $ipDetalhe): ?>
+  <?php if (in_array($aba, ['ips', 'visitas', 'campanhas'], true) || $ipDetalhe): ?>
   <a href="?<?= h((string)($_SERVER['QUERY_STRING'] ?? '')) ?>" class="atualizar" title="Recarregar visitas e IPs mantendo a aba e os filtros">🔄 Atualizar</a>
   <span class="atualizado">atualizado às <?= (new DateTime('now', new DateTimeZone(HV_TZ)))->format('H:i') ?></span>
   <?php endif ?>
@@ -262,7 +283,7 @@ topo('Painel'); ?>
           <td><a href="<?= h($url(['ip' => $i['ip']])) ?>"><?= h($i['ip']) ?></a>
             <?php if ($i['excluido']): ?><small class="tag">já excluído</small><?php endif ?>
             <?php if ($i['compartilhado']): ?><small class="tag aviso" title="Pode ser operadora de celular/CGNAT: bloquear pode barrar clientes reais">⚠ IP compartilhado</small><?php endif ?></td>
-          <td class="peq"><?= h(hv_geo($i['ip'])) ?: '—' ?></td>
+          <td class="peq"><?= h(hv_geo($i['ip'])) ?: '—' ?><?= $i['fora_area'] ? ' <small class="tag aviso">fora da área</small>' : '' ?></td>
           <td><span class="nivel <?= h($i['nivel']) ?>"><?= $i['nivel'] === 'google' ? 'robô do Google (normal)' : h($i['nivel']) ?></span></td>
           <td><?= (int)$i['cliques_ads'] ?></td>
           <td><?= (int)$i['visitas'] ?></td>
@@ -279,15 +300,88 @@ topo('Painel'); ?>
 
 <?php elseif ($aba === 'visitas'):
     $origem = array_key_exists($_GET['origem'] ?? '', $nomesOrigem) ? $_GET['origem'] : '';
-    $lista = $origem
-        ? hv_q('SELECT * FROM visitas WHERE ts >= ? AND origem=? ORDER BY ts DESC LIMIT 500', [$desde, $origem])->fetchAll()
-        : hv_q('SELECT * FROM visitas WHERE ts >= ? ORDER BY ts DESC LIMIT 500', [$desde])->fetchAll(); ?>
+    $f = [
+        'campanha' => is_string($_GET['campanha'] ?? null) ? $_GET['campanha'] : '',
+        'palavra' => is_string($_GET['palavra'] ?? null) ? $_GET['palavra'] : '',
+        'rede' => is_string($_GET['rede'] ?? null) ? $_GET['rede'] : '',
+    ];
+    $resultado = in_array($_GET['resultado'] ?? '', ['conversao', 'sem_contato', 'suspeito', 'fora'], true) ? $_GET['resultado'] : '';
+    $where = ['ts >= ?']; $par = [$desde];
+    if ($origem !== '') { $where[] = 'origem = ?'; $par[] = $origem; }
+    foreach ($f as $col => $val) if ($val !== '') { $where[] = "$col = ?"; $par[] = $val; }
+    if ($resultado === 'conversao') $where[] = '(whatsapp + ligacao + formulario) > 0';
+    if ($resultado === 'sem_contato') $where[] = '(whatsapp + ligacao + formulario) = 0';
+    $todas = hv_q('SELECT * FROM visitas WHERE ' . implode(' AND ', $where) . ' ORDER BY ts DESC LIMIT 3000', $par)->fetchAll();
+    if ($resultado === 'suspeito') $todas = array_values(array_filter($todas, fn($v) => isset($susp[$v['ip']])));
+    if ($resultado === 'fora') $todas = array_values(array_filter($todas, fn($v) => hv_fora_area($v['ip'])));
+    $lista = array_slice($todas, 0, 500);
+    $opcoes = fn(string $col) => hv_q("SELECT DISTINCT $col FROM visitas WHERE ts >= ? AND $col != '' ORDER BY $col LIMIT 300", [$desde])->fetchAll(PDO::FETCH_COLUMN); ?>
   <p class="filtros">Origem:
     <a href="<?= h($url(['origem' => null])) ?>" class="<?= $origem === '' ? 'ativo' : '' ?>">todas</a>
     <?php foreach ($nomesOrigem as $k => $n): ?><a href="<?= h($url(['origem' => $k])) ?>" class="<?= $origem === $k ? 'ativo' : '' ?>"><?= h($n) ?></a><?php endforeach ?>
   </p>
-  <p class="dica">Mostrando as 500 mais recentes do período.</p>
+  <form method="get" class="filtros-form">
+    <input type="hidden" name="dias" value="<?= $dias ?>"><input type="hidden" name="aba" value="visitas">
+    <?php if ($origem !== ''): ?><input type="hidden" name="origem" value="<?= h($origem) ?>"><?php endif ?>
+    <label>Campanha<select name="campanha"><option value="">todas</option><?php foreach ($opcoes('campanha') as $o): ?><option <?= $o === $f['campanha'] ? 'selected' : '' ?>><?= h($o) ?></option><?php endforeach ?></select></label>
+    <label>Palavra-chave<select name="palavra"><option value="">todas</option><?php foreach ($opcoes('palavra') as $o): ?><option <?= $o === $f['palavra'] ? 'selected' : '' ?>><?= h($o) ?></option><?php endforeach ?></select></label>
+    <label>Rede<select name="rede"><option value="">todas</option><?php foreach ($opcoes('rede') as $o): ?><option value="<?= h($o) ?>" <?= $o === $f['rede'] ? 'selected' : '' ?>><?= h(hv_nome_rede($o)) ?></option><?php endforeach ?></select></label>
+    <label>Resultado<select name="resultado">
+      <?php foreach (['' => 'todos', 'conversao' => 'só conversões', 'sem_contato' => 'sem contato', 'suspeito' => 'só suspeitos', 'fora' => 'fora da área'] as $k => $n): ?><option value="<?= $k ?>" <?= $k === $resultado ? 'selected' : '' ?>><?= $n ?></option><?php endforeach ?>
+    </select></label>
+    <button>Filtrar</button>
+    <?php if ($resultado !== '' || array_filter($f)): ?><a href="<?= h('?' . http_build_query(array_filter(['dias' => $dias, 'aba' => 'visitas', 'origem' => $origem]))) ?>">limpar filtros</a><?php endif ?>
+  </form>
+  <p class="dica"><?= count($todas) >= 3000 ? 'Mais de 3000' : count($todas) ?> visita(s) encontradas<?= count($todas) > 500 ? '; mostrando as 500 mais recentes' : '' ?>. Linhas verdes = conversão (chamou no WhatsApp, ligou ou enviou formulário).</p>
   <?php include __DIR__ . '/tabela-visitas.php'; ?>
+
+<?php elseif ($aba === 'campanhas'):
+    $grupos = [];
+    foreach (hv_q("SELECT ip, campanha, palavra, rede, js, duracao_ms, (whatsapp+ligacao+formulario > 0) conv FROM visitas WHERE origem='google_ads' AND ts >= ?", [$desde]) as $v) {
+        $k = $v['campanha'] . "\x1f" . $v['palavra'] . "\x1f" . $v['rede'];
+        $g = &$grupos[$k];
+        $g ??= ['campanha' => $v['campanha'], 'palavra' => $v['palavra'], 'rede' => $v['rede'], 'cliques' => 0, 'susp' => 0, 'conv' => 0, 'fora' => 0, 'tempo' => 0, 'comjs' => 0];
+        $g['cliques']++;
+        if (isset($susp[$v['ip']])) $g['susp']++;
+        if ($v['conv']) $g['conv']++;
+        if (hv_fora_area($v['ip'])) $g['fora']++;
+        if ($v['js']) { $g['comjs']++; $g['tempo'] += (int)$v['duracao_ms']; }
+        unset($g);
+    }
+    usort($grupos, fn($a, $b) => $b['cliques'] <=> $a['cliques']); ?>
+  <p class="dica">Cliques do anúncio no período, agrupados por campanha, palavra-chave e rede (vêm do sufixo do URL final). Clique em uma linha para ver as visitas. Cliques sem campanha/palavra são de antes do sufixo ou de anúncios sem ele.</p>
+  <div class="rolagem"><table>
+    <thead><tr><th>Campanha</th><th>Palavra-chave</th><th>Rede</th><th>Cliques</th><th>Suspeitos</th><th>Conversões</th><th>Fora da área</th><th>Tempo médio</th></tr></thead>
+    <tbody>
+    <?php foreach ($grupos as $g):
+        $link = $url(['aba' => 'visitas', 'origem' => 'google_ads', 'campanha' => $g['campanha'] ?: null, 'palavra' => $g['palavra'] ?: null, 'rede' => $g['rede'] ?: null]); ?>
+      <tr class="clicavel" data-href="<?= h($link) ?>">
+        <td><a href="<?= h($link) ?>"><?= h($g['campanha'] ?: '(sem campanha)') ?></a></td>
+        <td><?= h($g['palavra'] ?: '—') ?></td>
+        <td class="peq"><?= h(hv_nome_rede($g['rede'])) ?></td>
+        <td><?= $g['cliques'] ?></td>
+        <td class="<?= $g['susp'] ? 'ruim-txt' : '' ?>"><?= $g['susp'] ?> <small><?= $pct($g['susp'], $g['cliques']) ?></small></td>
+        <td class="<?= $g['conv'] ? 'bom-txt' : '' ?>"><?= $g['conv'] ?> <small><?= $pct($g['conv'], $g['cliques']) ?></small></td>
+        <td><?= $g['fora'] ?></td>
+        <td><?= $g['comjs'] ? number_format($g['tempo'] / $g['comjs'] / 1000, 1, ',', '') . ' s' : '—' ?></td>
+      </tr>
+    <?php endforeach ?>
+    <?php if (!$grupos): ?><tr><td colspan="8">Nenhum clique do anúncio no período.</td></tr><?php endif ?>
+    </tbody>
+  </table></div>
+  <p class="dica">Rede: Pesquisa Google = resultados do Google; Parceiros de pesquisa = outros sites de busca do Google, onde costuma haver mais clique inválido.</p>
+
+<?php elseif ($aba === 'area'): ?>
+  <section class="texto">
+    <h2>Área atendida</h2>
+    <p>Cliques do anúncio cuja localização aproximada fica <b>fora</b> destas cidades recebem a etiqueta <b>fora da área</b> e 1 ponto a mais de suspeita. Cliques de fora do Brasil também contam como fora da área.</p>
+    <form method="post">
+      <input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><input type="hidden" name="acao" value="salvar_area">
+      <label>Uma cidade por linha<textarea name="cidades" rows="12" class="area"><?= h(hv_area_texto()) ?></textarea></label>
+      <button>Salvar</button>
+    </form>
+    <p class="dica">Atenção: em internet de celular, a localização costuma apontar a cidade da central da operadora (ex.: Curitiba ou São Paulo), mesmo com a pessoa em Londrina. Por isso "fora da área" sozinho não marca o IP para bloqueio, só soma 1 ponto. Acentos e maiúsculas não importam. Deixe vazio para desligar.</p>
+  </section>
 
 <?php elseif ($aba === 'ajuda'): ?>
   <section class="texto">
@@ -359,5 +453,5 @@ topo('Painel'); ?>
 <?php endif ?>
 <p class="rodape"><?php if (!hv_geo_disponivel()): ?>A localização dos IPs aparece depois que a base de localização for instalada pela publicação automática. <?php endif ?><a href="https://db-ip.com" rel="noopener" target="_blank">IP Geolocation by DB-IP</a> · a localização é aproximada (em celular costuma mostrar a cidade da central da operadora).</p>
 </main>
-<script src="painel.js?v=1"></script>
+<script src="painel.js?v=2"></script>
 </body></html>

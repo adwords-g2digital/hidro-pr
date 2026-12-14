@@ -107,6 +107,7 @@ jobs:
           checar "Página inicial com registro de visita ativo" sim "$(echo "$html" | grep -qE 'HV_ID="[a-f0-9]{32}"' && echo sim || echo nao)"
           checar "Painel /admin abre" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$S/admin/")"
           checar "Arquivo de senha protegido" 403 "$(curl -s -o /dev/null -w '%{http_code}' "$S/admin/config.php")"
+          checar "Gráfico interno protegido" 403 "$(curl -s -o /dev/null -w '%{http_code}' "$S/admin/grafico.php")"
           checar "Biblioteca interna protegida" 403 "$(curl -s -o /dev/null -w '%{http_code}' "$S/admin/vendor/MaxMind/Db/Reader.php")"
           checar "Coleta de tempo na página" 204 "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' "$S/coleta.php")"
           checar "Política de privacidade" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$S/politica-de-privacidade.html")"

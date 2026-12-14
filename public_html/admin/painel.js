@@ -39,3 +39,6 @@
     }
   });
 })();
+document.querySelectorAll('tr.clicavel').forEach(tr => tr.addEventListener('click', e => {
+  if (!e.target.closest('a')) location.href = tr.dataset.href;
+}));

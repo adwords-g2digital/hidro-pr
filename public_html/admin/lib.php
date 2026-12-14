@@ -242,6 +242,8 @@ function hv_analisar_ips(int $desde): array
         if ($comJs > 0 && (int)$r['sem_interacao'] == $comJs) { $pts += 1; $motivos[] = 'nenhum toque, clique ou rolagem'; }
         $dc = $host !== null && $host !== '' && preg_match(HV_PADRAO_DATACENTER, $host);
         if ($dc && !$google) { $pts += 4; $motivos[] = 'IP de servidor/datacenter'; }
+        $fora = !$google && hv_fora_area($ip);
+        if ($fora) { $pts += 1; $motivos[] = 'fora da área atendida (' . hv_geo($ip) . ')'; }
         if ((int)$r['contatos'] > 0) { $pts -= 4; $motivos[] = 'clicou em WhatsApp/ligar (provável cliente)'; }
 
         // IP compartilhado (operadora móvel / CGNAT): bloquear pode barrar clientes reais.
@@ -260,6 +262,7 @@ function hv_analisar_ips(int $desde): array
             'motivos' => $motivos,
             'datacenter' => (bool)$dc,
             'compartilhado' => $compartilhado,
+            'fora_area' => $fora,
             'excluido' => isset($excl[$ip]),
         ];
     }
@@ -298,7 +301,14 @@ function hv_geo_arquivo(): string
 /** "Londrina, PR" (Brasil) ou "Cidade, País". Vazio se não houver base ou o IP não for encontrado. */
 function hv_geo(string $ip): string
 {
+    return hv_geo_dados($ip)['texto'];
+}
+
+/** ['texto' => 'Londrina, PR', 'cidade' => 'Londrina', 'pais' => 'BR'] (vazios se desconhecido). */
+function hv_geo_dados(string $ip): array
+{
     static $leitor = false, $cache = [];
+    $vazio = ['texto' => '', 'cidade' => '', 'pais' => ''];
     if (isset($cache[$ip])) return $cache[$ip];
     if ($leitor === false) {
         $leitor = null;
@@ -313,9 +323,9 @@ function hv_geo(string $ip): string
             try { $leitor = new MaxMind\Db\Reader($arq); } catch (Throwable $e) { error_log('Hidro PR geo: ' . $e->getMessage()); }
         }
     }
-    if (!$leitor) return $cache[$ip] = '';
+    if (!$leitor) return $cache[$ip] = $vazio;
     try { $d = $leitor->get($ip); } catch (Throwable $e) { $d = null; }
-    if (!is_array($d)) return $cache[$ip] = '';
+    if (!is_array($d)) return $cache[$ip] = $vazio;
     $nome = fn($x) => is_array($x['names'] ?? null) ? (string)($x['names']['pt-BR'] ?? $x['names']['en'] ?? reset($x['names'])) : '';
     $cidade = $nome($d['city'] ?? []);
     $estado = $nome($d['subdivisions'][0] ?? []);
@@ -330,7 +340,38 @@ function hv_geo(string $ip): string
         $pais = $nome($d['country'] ?? []);
         if ($pais !== '' || $paisIso !== '') $partes[] = $pais !== '' ? $pais : $paisIso;
     }
-    return $cache[$ip] = implode(', ', $partes);
+    return $cache[$ip] = ['texto' => implode(', ', $partes), 'cidade' => $cidade, 'pais' => $paisIso];
+}
+
+/* ---------- Área atendida ---------- */
+
+const HV_AREA_PADRAO = "Londrina\nCambé\nIbiporã\nRolândia\nArapongas\nJataizinho\nTamarana\nBela Vista do Paraíso\nSertanópolis";
+
+function hv_area_texto(): string
+{
+    $v = hv_q("SELECT valor FROM ajustes WHERE chave='area_cidades'")->fetchColumn();
+    return $v !== false ? (string)$v : HV_AREA_PADRAO;
+}
+
+/** Cidades atendidas, normalizadas (sem acento, minúsculas). */
+function hv_area(): array
+{
+    static $a = null;
+    if ($a === null) {
+        $a = [];
+        foreach (preg_split('/[\r\n,;]+/', hv_area_texto()) as $c) if (trim($c) !== '') $a[hv_sem_acento($c)] = true;
+    }
+    return $a;
+}
+
+/** true = localização conhecida e fora da área; false = dentro ou desconhecida. */
+function hv_fora_area(string $ip): bool
+{
+    $g = hv_geo_dados($ip);
+    if ($g['pais'] === '' || !hv_area()) return false;
+    if ($g['pais'] !== 'BR') return true;
+    if ($g['cidade'] === '') return false;
+    return !isset(hv_area()[hv_sem_acento($g['cidade'])]);
 }
 
 function hv_sem_acento(string $s): string
@@ -352,3 +393,40 @@ const HV_UF = [
     'rio grande do sul' => 'RS', 'rondonia' => 'RO', 'roraima' => 'RR', 'santa catarina' => 'SC', 'sao paulo' => 'SP',
     'sergipe' => 'SE', 'tocantins' => 'TO',
 ];
+
+
+/* ---------- Resumo e campanhas ---------- */
+
+const HV_REDES = ['g' => 'Pesquisa Google', 's' => 'Parceiros de pesquisa', 'd' => 'Display', 'ytv' => 'YouTube', 'vp' => 'Parceiros de vídeo', 'x' => 'Performance Max'];
+
+function hv_nome_rede(string $r): string
+{
+    return HV_REDES[$r] ?? ($r === '' ? '—' : $r);
+}
+
+/** IPs considerados suspeitos (nível alto/médio) na janela informada. */
+function hv_ips_suspeitos(array $analise): array
+{
+    $s = [];
+    foreach ($analise as $i) if (in_array($i['nivel'], ['alto', 'medio'], true)) $s[$i['ip']] = true;
+    return $s;
+}
+
+/** Cliques do anúncio por dia (fuso de Londrina): [Y-m-d => [total, suspeitos, conversoes]]. */
+function hv_cliques_por_dia(int $dias, array $susp): array
+{
+    $tz = new DateTimeZone(HV_TZ);
+    $hoje = new DateTime('today', $tz);
+    $out = [];
+    for ($k = $dias - 1; $k >= 0; $k--) $out[(clone $hoje)->modify("-$k day")->format('Y-m-d')] = [0, 0, 0];
+    $desde = (clone $hoje)->modify('-' . ($dias - 1) . ' day')->getTimestamp();
+    $st = hv_q("SELECT ts, ip, (whatsapp+ligacao+formulario > 0) conv FROM visitas WHERE origem='google_ads' AND ts >= ?", [$desde]);
+    while ($v = $st->fetch()) {
+        $d = (new DateTime('@' . $v['ts']))->setTimezone($tz)->format('Y-m-d');
+        if (!isset($out[$d])) continue;
+        $out[$d][0]++;
+        if (isset($susp[$v['ip']])) $out[$d][1]++;
+        if ($v['conv']) $out[$d][2]++;
+    }
+    return $out;
+}

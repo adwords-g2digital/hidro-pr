@@ -11,9 +11,11 @@ if (!isset($lista) || !function_exists('hv_data')) { http_response_code(404); ex
       if (!$v['js']) $obs[] = 'não carregou a página';
       if ($v['automacao']) $obs[] = 'navegador automatizado';
       if ($v['js'] && $v['duracao_ms'] < 2000) $obs[] = 'menos de 2 s';
+      if (isset($susp[$v['ip']])) $obs[] = 'IP suspeito';
+      if (hv_fora_area($v['ip'])) $obs[] = 'fora da área';
       if ($v['fuso'] !== '' && !str_starts_with($v['fuso'], 'America/')) $obs[] = 'fuso ' . $v['fuso'];
       $contato = array_filter(['WhatsApp' => $v['whatsapp'], 'Ligou' => $v['ligacao'], 'Formulário' => $v['formulario']]); ?>
-    <tr class="<?= $obs && !$contato ? 'suspeita' : '' ?>">
+    <tr class="<?= $contato ? 'conversao' : ($obs ? 'suspeita' : '') ?>">
       <td class="peq"><?= hv_data((int)$v['ts']) ?></td>
       <td><a href="<?= h($url(['ip' => $v['ip']])) ?>"><?= h($v['ip']) ?></a></td>
       <td class="peq"><?= h(hv_geo($v['ip'])) ?: '—' ?></td>
@@ -23,7 +25,7 @@ if (!isset($lista) || !function_exists('hv_data')) { http_response_code(404); ex
       <td><?= $v['js'] ? (int)$v['interacoes'] : '—' ?></td>
       <td><?= $v['js'] ? (int)$v['rolagem'] . '%' : '—' ?></td>
       <td class="bom-txt"><?= h(implode(', ', array_keys($contato))) ?></td>
-      <td class="peq"><?= h(implode(' / ', array_filter([$v['campanha'], $v['palavra'], $v['rede']]))) ?></td>
+      <td class="peq"><?= h(implode(' / ', array_filter([$v['campanha'], $v['palavra'], $v['rede'] !== '' ? hv_nome_rede($v['rede']) : '']))) ?></td>
       <td class="peq"><?= h(implode('; ', $obs)) ?></td>
     </tr>
   <?php endforeach ?>

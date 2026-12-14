@@ -35,3 +35,16 @@ label input{display:block;width:100%;margin-top:4px;padding:9px;border:1px solid
 label select{display:block;width:100%;margin-top:4px;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;background:#fff}
 .rodape{margin-top:24px;font-size:12px;color:#64748b}
 .abas{align-items:center}.abas a.atualizar{margin-left:auto;background:#0b5cad;color:#fff;border-radius:8px;padding:6px 12px;margin-bottom:4px}.atualizado{font-size:12px;color:#64748b;margin:0 4px 4px 8px}
+.cards span small{font-size:15px;font-weight:600;color:#64748b;margin-left:4px}
+.grafico{background:#fff;border-radius:12px;box-shadow:0 1px 3px #0001;padding:12px 16px 4px;margin-bottom:16px}
+.grafico-topo{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+.grafico h2{font-size:15px;margin:0}.legenda{display:flex;gap:16px;list-style:none;margin:0;padding:0;font-size:13px;color:#4a5568}
+.legenda i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.legenda .ponto{display:inline-block;width:9px;height:9px;border-radius:50%;background:#fff;border:2.5px solid #1e8449;margin-right:6px;vertical-align:-1px}
+.grafico svg{width:100%;height:auto;display:block}.grafico .grade{stroke:#edf0f5;stroke-width:1}.grafico .grade.zero{stroke:#cbd5e1}
+.grafico .eixo{font-size:11px;fill:#64748b}.grafico .alvo{fill:transparent}.grafico .dia:hover .alvo,.grafico .dia:focus .alvo{fill:#f1f5f9}
+.grafico .conv{fill:#fff;stroke:#1e8449;stroke-width:2.5}
+tr.conversao{background:#eefaf2}.ruim-txt{color:#b42318;font-weight:600}tr.clicavel{cursor:pointer}tr.clicavel:hover{background:#f8fafc}
+.filtros-form{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:6px 0 10px}.filtros-form label{margin:0;font-size:12px;font-weight:600}
+.filtros-form select{display:block;margin-top:3px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;max-width:220px;background:#fff}
+textarea.area{display:block;width:100%;max-width:420px;margin-top:6px;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}
