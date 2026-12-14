@@ -153,7 +153,7 @@ function topo(string $titulo): void
 { ?><!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title><?= h($titulo) ?> · Hidro PR</title>
-<link rel="stylesheet" href="painel.css?v=6"></head><body>
+<link rel="stylesheet" href="painel.css?v=7"></head><body>
 <?php }
 
 if (!$logado) {
@@ -275,8 +275,11 @@ topo('Painel'); ?>
     <div class="rolagem"><table>
       <thead><tr><th><input type="checkbox" id="todos" title="Marcar todos"></th><th>IP</th><th>Localização</th><th>Suspeita</th><th>Cliques Ads</th><th>Visitas</th><th>Tempo médio</th><th>Dispositivo</th><th>Provedor</th><th>Motivos</th><th>Última</th></tr></thead>
       <tbody>
-      <?php foreach ($ips as $i):
+      <?php $divisoria = false; foreach ($ips as $i):
           if ($i['nivel'] === 'baixo' && (int)$i['cliques_ads'] < 1) continue;
+          if ($i['excluido'] && !$divisoria): $divisoria = true; ?>
+        <tr class="divisoria"><td colspan="11">Já excluídos no Google Ads</td></tr>
+      <?php endif;
           $auto = $i['nivel'] === 'alto' && !$i['excluido'] && !$i['compartilhado']; ?>
         <tr class="<?= $i['excluido'] ? 'excluido' : '' ?>">
           <td><input type="checkbox" name="ips[]" value="<?= h($i['ip']) ?>" <?= $i['compartilhado'] ? 'data-compartilhado="1"' : '' ?> <?= $auto ? 'checked' : '' ?>></td>

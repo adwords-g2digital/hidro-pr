@@ -267,8 +267,9 @@ function hv_analisar_ips(int $desde): array
         ];
     }
     $ordem = ['alto' => 0, 'medio' => 1, 'baixo' => 2, 'google' => 3];
-    usort($out, fn($a, $b) => [$ordem[$a['nivel']], -$a['pontos'], -$a['cliques_ads'], -$a['ultima']]
-                         <=> [$ordem[$b['nivel']], -$b['pontos'], -$b['cliques_ads'], -$b['ultima']]);
+    // Ainda não excluídos primeiro; os já excluídos no Google Ads ficam no fim da lista.
+    usort($out, fn($a, $b) => [(int)$a['excluido'], $ordem[$a['nivel']], -$a['pontos'], -$a['cliques_ads'], -$a['ultima']]
+                         <=> [(int)$b['excluido'], $ordem[$b['nivel']], -$b['pontos'], -$b['cliques_ads'], -$b['ultima']]);
     return $out;
 }
 
