@@ -57,23 +57,42 @@ jobs:
           LFTP
 
       - name: Atualizar base de localização dos IPs (DB-IP Lite, mensal)
+        timeout-minutes: 45
         run: |
           set -uo pipefail
-          ftp() { lftp --env-password -u "$FTP_USER" "$FTP_NOME_TLS" -e "$1; bye"; }
-          ATUAL=$(ftp "cat hidropr-geo/versao.txt" 2>/dev/null | tr -d '\r\n ' || true)
+          # Comandos FTP sempre por heredoc (mesmo formato do envio do site) e com limite de tempo.
+          ftp() { timeout "$1" lftp --env-password -u "$FTP_USER" "$FTP_NOME_TLS" <<< "set cmd:fail-exit false
+          debug 2
+          $2
+          bye"; }
+          rm -f versao-servidor.txt
+          ftp 90 "get hidropr-geo/versao.txt -o versao-servidor.txt" 2>&1 | grep -E '^<--- (2|4|5)' | tail -5 || true
+          ATUAL=$(cat versao-servidor.txt 2>/dev/null | tr -d '\r\n ' || true)
           echo "Versão no servidor: ${ATUAL:-nenhuma}"
           VER=""
           for v in "$(date -u +%Y-%m)" "$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)"; do
             if [ "$ATUAL" = "$v" ]; then echo "Base já está atualizada ($v)."; exit 0; fi
-            if curl -fsSL --retry 2 -o geo.mmdb.gz "https://download.db-ip.com/free/dbip-city-lite-$v.mmdb.gz"; then VER=$v; break; fi
+            echo "Baixando dbip-city-lite-$v..."
+            if curl -fsSL --retry 2 --connect-timeout 20 --max-time 900 -o geo.mmdb.gz "https://download.db-ip.com/free/dbip-city-lite-$v.mmdb.gz"; then VER=$v; break; fi
           done
           if [ -z "$VER" ]; then echo "::warning::Não consegui baixar a base de localização agora; o site segue normal."; exit 0; fi
+          echo "Baixado: $(du -h geo.mmdb.gz | cut -f1)"
           gunzip -f geo.mmdb.gz
           [ "$(stat -c %s geo.mmdb)" -gt 10000000 ] || { echo "::warning::Arquivo de localização veio pequeno demais; ignorado."; exit 0; }
           echo "$VER" > versao.txt
-          ftp "mkdir -p -f hidropr-geo; put geo.mmdb -o hidropr-geo/dbip-city-lite.mmdb.novo; rm -f hidropr-geo/dbip-city-lite.mmdb; mv hidropr-geo/dbip-city-lite.mmdb.novo hidropr-geo/dbip-city-lite.mmdb; put versao.txt -o hidropr-geo/versao.txt" \
-            && echo "Base de localização $VER enviada ($(du -h geo.mmdb | cut -f1))." \
-            || { echo "::error::Falha ao enviar a base de localização."; exit 1; }
+          INICIO=$(date +%s)
+          ftp 2400 "mkdir -p hidropr-geo
+          put geo.mmdb -o hidropr-geo/dbip-city-lite.mmdb.novo
+          rm hidropr-geo/dbip-city-lite.mmdb
+          mv hidropr-geo/dbip-city-lite.mmdb.novo hidropr-geo/dbip-city-lite.mmdb
+          put versao.txt -o hidropr-geo/versao.txt
+          cls -l hidropr-geo/" 2>&1 | grep -vE '^(--->|<---|\*\*\*\*|---- )' | tail -10
+          ftp 90 "get hidropr-geo/versao.txt -o confere.txt" >/dev/null 2>&1 || true
+          if [ "$(cat confere.txt 2>/dev/null | tr -d '\r\n ')" = "$VER" ]; then
+            echo "Base de localização $VER enviada ($(du -h geo.mmdb | cut -f1)) em $(( $(date +%s) - INICIO ))s."
+          else
+            echo "::error::Falha ao enviar a base de localização."; exit 1
+          fi
 
       - name: Conferir o site e o painel
         run: |
