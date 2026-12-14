@@ -149,7 +149,7 @@ function topo(string $titulo): void
 { ?><!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title><?= h($titulo) ?> · Hidro PR</title>
-<link rel="stylesheet" href="painel.css?v=4"></head><body>
+<link rel="stylesheet" href="painel.css?v=5"></head><body>
 <?php }
 
 if (!$logado) {
@@ -219,6 +219,10 @@ topo('Painel'); ?>
   <?php if ($ehAdmin): ?>
   <a href="<?= h($url(['aba' => 'ajuda', 'ip' => null])) ?>" class="<?= $aba === 'ajuda' ? 'ativo' : '' ?>">Como usar</a>
   <a href="<?= h($url(['aba' => 'conta', 'ip' => null])) ?>" class="<?= $aba === 'conta' ? 'ativo' : '' ?>">Usuários e senha</a>
+  <?php endif ?>
+  <?php if (in_array($aba, ['ips', 'visitas'], true) || $ipDetalhe): ?>
+  <a href="?<?= h((string)($_SERVER['QUERY_STRING'] ?? '')) ?>" class="atualizar" title="Recarregar visitas e IPs mantendo a aba e os filtros">🔄 Atualizar</a>
+  <span class="atualizado">atualizado às <?= (new DateTime('now', new DateTimeZone(HV_TZ)))->format('H:i') ?></span>
   <?php endif ?>
 </nav>
 
