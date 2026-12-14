@@ -21,8 +21,23 @@ try {
     http_response_code(500);
     exit('O monitor não conseguiu criar o banco de dados: ' . h($e->getMessage()));
 }
-$hashSalvo = hv_q("SELECT valor FROM ajustes WHERE chave='senha_hash'")->fetchColumn() ?: $cfg['senha_hash'];
-$logado = !empty($_SESSION['ok']) && ($_SESSION['ua'] ?? '') === ($_SERVER['HTTP_USER_AGENT'] ?? '');
+hv_q('CREATE TABLE IF NOT EXISTS usuarios (usuario TEXT PRIMARY KEY, senha_hash TEXT NOT NULL, criado_ts INTEGER NOT NULL)');
+$principal = $cfg['usuario'];
+
+/** Hash da senha do usuário, ou null se ele não existir. O principal fica em config.php (ou na senha trocada pelo painel). */
+function hash_do_usuario(string $u, array $cfg): ?string
+{
+    if (hash_equals($cfg['usuario'], $u)) {
+        return hv_q("SELECT valor FROM ajustes WHERE chave='senha_hash'")->fetchColumn() ?: $cfg['senha_hash'];
+    }
+    $h = hv_q('SELECT senha_hash FROM usuarios WHERE usuario=?', [$u])->fetchColumn();
+    return $h ?: null;
+}
+
+$eu = (string)($_SESSION['usuario'] ?? (!empty($_SESSION['ok']) ? $principal : ''));
+$logado = !empty($_SESSION['ok']) && ($_SESSION['ua'] ?? '') === ($_SERVER['HTTP_USER_AGENT'] ?? '')
+    && $eu !== '' && hash_do_usuario($eu, $cfg) !== null; // usuário removido perde o acesso na hora
+$ehPrincipal = $logado && hash_equals($principal, $eu);
 $msg = '';
 $erro = '';
 
@@ -35,11 +50,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if ($acao === 'entrar') {
         $ip = hv_ip();
         $falhas = (int)hv_q('SELECT COUNT(*) FROM tentativas WHERE ip=? AND ts > ?', [$ip, time() - 900])->fetchColumn();
+        $u = strtolower(trim((string)($_POST['usuario'] ?? '')));
+        $hash = $u !== '' ? hash_do_usuario($u, $cfg) : null;
         if ($falhas >= 8) {
             $erro = 'Muitas tentativas. Aguarde 15 minutos.';
-        } elseif (hash_equals($cfg['usuario'], (string)($_POST['usuario'] ?? '')) && password_verify((string)($_POST['senha'] ?? ''), $hashSalvo)) {
+        } elseif ($hash !== null && password_verify((string)($_POST['senha'] ?? ''), $hash)) {
             session_regenerate_id(true);
             $_SESSION['ok'] = 1;
+            $_SESSION['usuario'] = $u;
             $_SESSION['ua'] = $_SERVER['HTTP_USER_AGENT'] ?? '';
             hv_q('DELETE FROM tentativas WHERE ip=?', [$ip]);
             header('Location: ./');
@@ -64,12 +82,32 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $msg = count($ips) . ' IP(s) desmarcados.';
         } elseif ($acao === 'senha') {
             $nova = (string)($_POST['nova'] ?? '');
-            if (!password_verify((string)($_POST['atual'] ?? ''), $hashSalvo)) $erro = 'Senha atual incorreta.';
+            if (!password_verify((string)($_POST['atual'] ?? ''), (string)hash_do_usuario($eu, $cfg))) $erro = 'Senha atual incorreta.';
             elseif (strlen($nova) < 10) $erro = 'A nova senha precisa ter pelo menos 10 caracteres.';
             else {
-                hv_q("INSERT OR REPLACE INTO ajustes (chave, valor) VALUES ('senha_hash', ?)", [password_hash($nova, PASSWORD_DEFAULT)]);
+                $novoHash = password_hash($nova, PASSWORD_DEFAULT);
+                if ($ehPrincipal) hv_q("INSERT OR REPLACE INTO ajustes (chave, valor) VALUES ('senha_hash', ?)", [$novoHash]);
+                else hv_q('UPDATE usuarios SET senha_hash=? WHERE usuario=?', [$novoHash, $eu]);
                 $msg = 'Senha alterada.';
             }
+        } elseif ($acao === 'criar_usuario' && $ehPrincipal) {
+            $u = strtolower(trim((string)($_POST['novo_usuario'] ?? '')));
+            $senha = (string)($_POST['nova_senha'] ?? '');
+            if (!preg_match('/^[a-z0-9._-]{3,40}$/', $u)) $erro = 'Usuário inválido: use de 3 a 40 letras minúsculas, números, ponto, hífen ou sublinhado (sem espaço nem acento).';
+            elseif (hash_do_usuario($u, $cfg) !== null) $erro = "O usuário $u já existe.";
+            elseif (strlen($senha) < 10) $erro = 'A senha precisa ter pelo menos 10 caracteres.';
+            else {
+                hv_q('INSERT INTO usuarios (usuario, senha_hash, criado_ts) VALUES (?,?,?)', [$u, password_hash($senha, PASSWORD_DEFAULT), time()]);
+                $msg = "Usuário $u criado. Passe para a pessoa o usuário e a senha.";
+            }
+        } elseif ($acao === 'redefinir_usuario' && $ehPrincipal) {
+            $u = (string)($_POST['alvo'] ?? '');
+            $senha = (string)($_POST['nova_senha'] ?? '');
+            if (strlen($senha) < 10) $erro = 'A senha precisa ter pelo menos 10 caracteres.';
+            elseif (hv_q('UPDATE usuarios SET senha_hash=? WHERE usuario=?', [password_hash($senha, PASSWORD_DEFAULT), $u])->rowCount()) $msg = "Senha de $u redefinida.";
+        } elseif ($acao === 'remover_usuario' && $ehPrincipal) {
+            $u = (string)($_POST['alvo'] ?? '');
+            if (hv_q('DELETE FROM usuarios WHERE usuario=?', [$u])->rowCount()) $msg = "Usuário $u removido. Ele perde o acesso imediatamente.";
         }
     }
 }
@@ -78,7 +116,7 @@ function topo(string $titulo): void
 { ?><!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title><?= h($titulo) ?> · Hidro PR</title>
-<link rel="stylesheet" href="painel.css?v=1"></head><body>
+<link rel="stylesheet" href="painel.css?v=2"></head><body>
 <?php }
 
 if (!$logado) {
@@ -144,7 +182,7 @@ topo('Painel'); ?>
   <a href="<?= h($url(['aba' => 'ips', 'ip' => null])) ?>" class="<?= $aba === 'ips' && !$ipDetalhe ? 'ativo' : '' ?>">IPs suspeitos</a>
   <a href="<?= h($url(['aba' => 'visitas', 'ip' => null])) ?>" class="<?= $aba === 'visitas' ? 'ativo' : '' ?>">Todas as visitas</a>
   <a href="<?= h($url(['aba' => 'ajuda', 'ip' => null])) ?>" class="<?= $aba === 'ajuda' ? 'ativo' : '' ?>">Como usar</a>
-  <a href="<?= h($url(['aba' => 'conta', 'ip' => null])) ?>" class="<?= $aba === 'conta' ? 'ativo' : '' ?>">Senha</a>
+  <a href="<?= h($url(['aba' => 'conta', 'ip' => null])) ?>" class="<?= $aba === 'conta' ? 'ativo' : '' ?>">Usuários e senha</a>
 </nav>
 
 <?php if ($ipDetalhe):
@@ -234,13 +272,54 @@ topo('Painel'); ?>
 
 <?php else: ?>
   <section class="texto">
-    <h2>Trocar senha</h2>
+    <h2>Trocar minha senha</h2>
+    <p class="dica">Você entrou como <b><?= h($eu) ?></b>.</p>
     <form method="post" class="estreito">
       <input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><input type="hidden" name="acao" value="senha">
       <label>Senha atual<input type="password" name="atual" required autocomplete="current-password"></label>
       <label>Nova senha (mínimo 10 caracteres)<input type="password" name="nova" minlength="10" required autocomplete="new-password"></label>
       <button>Salvar</button>
     </form>
+
+    <h2>Usuários</h2>
+    <?php if (!$ehPrincipal): ?>
+      <p class="dica">Só o usuário principal (<b><?= h($principal) ?></b>) pode criar ou remover usuários.</p>
+    <?php else:
+      $usuarios = hv_q('SELECT usuario, criado_ts FROM usuarios ORDER BY usuario')->fetchAll(); ?>
+      <p class="dica">Todos os usuários veem o painel inteiro. Só você (<b><?= h($principal) ?></b>, usuário principal) pode criar, redefinir senha e remover usuários.</p>
+      <div class="rolagem"><table>
+        <thead><tr><th>Usuário</th><th>Criado em</th><th>Redefinir senha</th><th></th></tr></thead>
+        <tbody>
+          <tr><td><b><?= h($principal) ?></b> <small class="tag">principal</small></td><td>—</td><td class="peq">use "Trocar minha senha" acima</td><td></td></tr>
+          <?php foreach ($usuarios as $us): ?>
+          <tr>
+            <td><?= h($us['usuario']) ?></td>
+            <td class="peq"><?= hv_data((int)$us['criado_ts']) ?></td>
+            <td>
+              <form method="post" class="linha">
+                <input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><input type="hidden" name="acao" value="redefinir_usuario"><input type="hidden" name="alvo" value="<?= h($us['usuario']) ?>">
+                <input type="password" name="nova_senha" minlength="10" required placeholder="nova senha" autocomplete="new-password"><button class="sec">Redefinir</button>
+              </form>
+            </td>
+            <td>
+              <form method="post" onsubmit="return confirm('Remover o usuário <?= h($us['usuario']) ?>?')">
+                <input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><input type="hidden" name="acao" value="remover_usuario"><input type="hidden" name="alvo" value="<?= h($us['usuario']) ?>">
+                <button class="perigo">Remover</button>
+              </form>
+            </td>
+          </tr>
+          <?php endforeach ?>
+        </tbody>
+      </table></div>
+
+      <h3>Criar usuário</h3>
+      <form method="post" class="estreito">
+        <input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><input type="hidden" name="acao" value="criar_usuario">
+        <label>Usuário (sem espaço nem acento, ex.: joao)<input name="novo_usuario" required pattern="[a-zA-Z0-9._\-]{3,40}" autocomplete="off"></label>
+        <label>Senha (mínimo 10 caracteres)<input type="password" name="nova_senha" minlength="10" required autocomplete="new-password"></label>
+        <button>Criar usuário</button>
+      </form>
+    <?php endif ?>
   </section>
 <?php endif ?>
 </main>

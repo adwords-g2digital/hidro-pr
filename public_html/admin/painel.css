@@ -29,3 +29,4 @@ pre{background:#061a40;color:#fff;padding:10px;border-radius:8px;overflow:auto}
 label input{display:block;width:100%;margin-top:4px;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}
 .estreito{max-width:360px}.login button{width:100%;margin-top:6px}
 .check{display:flex;font-weight:400;margin:0}.check input{display:inline;width:auto;margin:0}
+.linha{display:flex;gap:6px}.linha input{padding:6px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;width:150px}button.perigo{background:#fde2e1;color:#b42318}h3{margin-top:24px}
