@@ -1,0 +1,288 @@
+<?php
+/**
+ * Hidro PR — monitor antifraude de cliques.
+ * Biblioteca compartilhada: banco SQLite (criado sozinho), registro de visitas
+ * e regras de suspeita. Nenhuma configuração de banco é necessária.
+ */
+declare(strict_types=1);
+
+const HV_RETENCAO_DIAS = 90;          // visitas mais antigas são apagadas (LGPD: minimização)
+const HV_TZ = 'America/Sao_Paulo';
+
+/** Pasta dos dados: fora do public_html quando possível; senão, pasta protegida. */
+function hv_data_dir(): string
+{
+    static $dir = null;
+    if ($dir !== null) return $dir;
+    $candidatos = [];
+    $root = $_SERVER['DOCUMENT_ROOT'] ?? '';
+    if ($root !== '') $candidatos[] = dirname(rtrim($root, '/')) . '/hidropr-antifraude-dados';
+    $candidatos[] = dirname(__DIR__) . '/_dados_antifraude';
+    foreach ($candidatos as $c) {
+        if (is_dir($c) || @mkdir($c, 0700, true)) {
+            if (is_writable($c)) {
+                if (str_contains($c, '_dados_antifraude') && !is_file("$c/.htaccess")) {
+                    @file_put_contents("$c/.htaccess", "Require all denied\nDeny from all\n");
+                    @file_put_contents("$c/index.html", '');
+                }
+                return $dir = $c;
+            }
+        }
+    }
+    throw new RuntimeException('Sem pasta gravável para os dados do monitor.');
+}
+
+function hv_db(): PDO
+{
+    static $pdo = null;
+    if ($pdo) return $pdo;
+    $pdo = new PDO('sqlite:' . hv_data_dir() . '/visitas.sqlite', null, null, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_TIMEOUT => 5,
+    ]);
+    $pdo->exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;');
+    $pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS visitas (
+  id INTEGER PRIMARY KEY,
+  vid TEXT NOT NULL UNIQUE,
+  ts INTEGER NOT NULL,
+  ip TEXT NOT NULL,
+  ua TEXT NOT NULL DEFAULT '',
+  dispositivo TEXT NOT NULL DEFAULT '',
+  sistema TEXT NOT NULL DEFAULT '',
+  origem TEXT NOT NULL,
+  clique_id TEXT NOT NULL DEFAULT '',
+  referer TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  campanha TEXT NOT NULL DEFAULT '',
+  palavra TEXT NOT NULL DEFAULT '',
+  rede TEXT NOT NULL DEFAULT '',
+  robo TEXT NOT NULL DEFAULT '',
+  js INTEGER NOT NULL DEFAULT 0,
+  duracao_ms INTEGER NOT NULL DEFAULT 0,
+  interacoes INTEGER NOT NULL DEFAULT 0,
+  rolagem INTEGER NOT NULL DEFAULT 0,
+  whatsapp INTEGER NOT NULL DEFAULT 0,
+  ligacao INTEGER NOT NULL DEFAULT 0,
+  formulario INTEGER NOT NULL DEFAULT 0,
+  automacao INTEGER NOT NULL DEFAULT 0,
+  tela TEXT NOT NULL DEFAULT '',
+  fuso TEXT NOT NULL DEFAULT '',
+  idioma TEXT NOT NULL DEFAULT '',
+  visto_ts INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_visitas_ts ON visitas(ts);
+CREATE INDEX IF NOT EXISTS ix_visitas_ip ON visitas(ip, ts);
+CREATE TABLE IF NOT EXISTS ip_info (ip TEXT PRIMARY KEY, host TEXT NOT NULL DEFAULT '', checado INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS excluidos (ip TEXT PRIMARY KEY, ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tentativas (ip TEXT NOT NULL, ts INTEGER NOT NULL);
+SQL);
+    return $pdo;
+}
+
+function hv_q(string $sql, array $p = []): PDOStatement
+{
+    $st = hv_db()->prepare($sql);
+    $st->execute($p);
+    return $st;
+}
+
+function hv_ip(): string
+{
+    // Somente REMOTE_ADDR: cabeçalhos como X-Forwarded-For podem ser falsificados.
+    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '0.0.0.0';
+}
+
+function hv_cut(?string $s, int $n): string
+{
+    $s = trim((string)$s);
+    return mb_substr(preg_replace('/[\x00-\x1F\x7F]/u', '', $s) ?? '', 0, $n);
+}
+
+/** Robôs conhecidos. Robôs do Google são normais (verificam o anúncio) e nunca entram na lista de bloqueio. */
+function hv_robo(string $ua): string
+{
+    if ($ua === '') return 'sem identificação';
+    if (preg_match('/AdsBot-Google|Googlebot|Mediapartners-Google|Google-InspectionTool|APIs-Google|FeedFetcher-Google|Google-Read-Aloud|GoogleOther|Storebot-Google|Google-Safety/i', $ua)) return 'google';
+    if (preg_match('/bingbot|adidxbot|BingPreview/i', $ua)) return 'bing';
+    if (preg_match('/headless|phantomjs|selenium|puppeteer|playwright|webdriver|electron/i', $ua)) return 'navegador automatizado';
+    if (preg_match('/bot\b|bot\/|crawl|spider|slurp|curl|wget|python|java\/|go-http|httpclient|scrapy|axios|node-fetch|okhttp|libwww|facebookexternalhit|preview|monitor|uptime|lighthouse|ahrefs|semrush|mj12|dotbot|petalbot|bytespider|gptbot|claudebot|ccbot|dataforseo|censys|zgrab|masscan/i', $ua)) return 'robô';
+    return '';
+}
+
+/** [dispositivo, sistema/navegador] a partir do user agent. */
+function hv_dispositivo(string $ua): array
+{
+    $disp = 'computador';
+    if (preg_match('/iPad|Tablet|(Android(?!.*Mobile))/i', $ua)) $disp = 'tablet';
+    elseif (preg_match('/Mobi|iPhone|Android|Windows Phone/i', $ua)) $disp = 'celular';
+    $so = match (true) {
+        (bool)preg_match('/iPhone|iPad|iOS/i', $ua) => 'iOS',
+        (bool)preg_match('/Android/i', $ua) => 'Android',
+        (bool)preg_match('/Windows/i', $ua) => 'Windows',
+        (bool)preg_match('/Mac OS X|Macintosh/i', $ua) => 'Mac',
+        (bool)preg_match('/Linux/i', $ua) => 'Linux',
+        default => '?',
+    };
+    $nav = match (true) {
+        (bool)preg_match('/SamsungBrowser/i', $ua) => 'Samsung',
+        (bool)preg_match('/Edg\//i', $ua) => 'Edge',
+        (bool)preg_match('/OPR\//i', $ua) => 'Opera',
+        (bool)preg_match('/CriOS|Chrome\//i', $ua) => 'Chrome',
+        (bool)preg_match('/FxiOS|Firefox\//i', $ua) => 'Firefox',
+        (bool)preg_match('/Safari\//i', $ua) => 'Safari',
+        default => '?',
+    };
+    return [$disp, "$so · $nav"];
+}
+
+/** Classifica a origem da visita. */
+function hv_origem(array $get, string $referer): array
+{
+    foreach (['gclid', 'gbraid', 'wbraid'] as $k) {
+        if (!empty($get[$k]) && is_string($get[$k])) return ['google_ads', $k . ':' . hv_cut($get[$k], 120)];
+    }
+    $host = strtolower((string)parse_url($referer, PHP_URL_HOST));
+    $meu = strtolower((string)($_SERVER['HTTP_HOST'] ?? ''));
+    $utm = strtolower(is_string($get['utm_source'] ?? null) ? $get['utm_source'] : '');
+    if ($utm !== '' && preg_match('/google|adwords/', $utm) && strtolower((string)($get['utm_medium'] ?? '')) === 'cpc') return ['google_ads', 'utm'];
+    if ($host === '') return [$utm !== '' ? 'outro' : 'direto', $utm];
+    $semWww = preg_replace('/^www\./', '', $host);
+    if ($meu !== '' && $semWww === preg_replace('/^www\./', '', $meu)) return ['interno', ''];
+    if (preg_match('/(^|\.)(google|bing|yahoo|duckduckgo|ecosia|yandex|baidu)\./', $host)) return ['organico', $host];
+    if (preg_match('/facebook|instagram|fb\.|t\.co$|twitter|x\.com|linkedin|tiktok|youtube|whatsapp|pinterest/', $host)) return ['rede_social', $host];
+    return ['outro', $host];
+}
+
+/** Registra a visita no momento em que a página é entregue (funciona até para robôs sem JavaScript). */
+function hv_registrar_visita(): string
+{
+    $vid = bin2hex(random_bytes(16));
+    $ua = hv_cut($_SERVER['HTTP_USER_AGENT'] ?? '', 400);
+    $ref = hv_cut($_SERVER['HTTP_REFERER'] ?? '', 400);
+    [$origem, $clique] = hv_origem($_GET, $ref);
+    [$disp, $so] = hv_dispositivo($ua);
+    $g = fn(string $k) => hv_cut(is_string($_GET[$k] ?? null) ? $_GET[$k] : '', 120);
+    hv_q('INSERT INTO visitas (vid, ts, ip, ua, dispositivo, sistema, origem, clique_id, referer, url, campanha, palavra, rede, robo, visto_ts)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
+        $vid, time(), hv_ip(), $ua, $disp, $so, $origem, $clique, $ref,
+        hv_cut($_SERVER['REQUEST_URI'] ?? '/', 400),
+        $g('cmp') ?: $g('utm_campaign'), $g('kw') ?: $g('utm_term'), $g('net'), hv_robo($ua), time(),
+    ]);
+    return $vid;
+}
+
+/* ---------- Análise ---------- */
+
+const HV_PADRAO_DATACENTER = '/amazonaws|compute\.|googleusercontent|1e100\.net|azure|cloudapp|microsoft|digitalocean|linode|akamai|ovh|hetzner|contabo|vultr|choopa|leaseweb|scaleway|oraclecloud|alibaba|aliyun|tencent|m247|hostinger|locaweb|kinghost|hostgator|hostdime|dedicated|dedicado|\bvps|servidor|server|\bcolo\b|datacenter|datacamp|cdn77|ovpn|vpn|proxy|tor-exit|clouvider|psychz|quadranet|serverion|stark-industries|zenlayer/i';
+
+/** Verifica o DNS reverso (nome do provedor) dos IPs ainda não consultados. */
+function hv_checar_hosts(array $ips, int $limite = 12): void
+{
+    $feitos = 0;
+    foreach ($ips as $ip) {
+        if ($feitos >= $limite) break;
+        $existe = hv_q('SELECT 1 FROM ip_info WHERE ip=?', [$ip])->fetchColumn();
+        if ($existe) continue;
+        $h = @gethostbyaddr($ip);
+        $host = ($h && $h !== $ip) ? strtolower(hv_cut($h, 200)) : '';
+        hv_q('INSERT OR REPLACE INTO ip_info (ip, host, checado) VALUES (?,?,?)', [$ip, $host, time()]);
+        $feitos++;
+    }
+}
+
+/**
+ * Agrupa as visitas por IP e calcula a pontuação de suspeita.
+ * Retorna lista ordenada da mais suspeita para a menos.
+ */
+function hv_analisar_ips(int $desde): array
+{
+    $linhas = hv_q("SELECT ip,
+            COUNT(*) AS visitas,
+            SUM(origem='google_ads') AS cliques_ads,
+            SUM(js=0) AS sem_js,
+            SUM(js=1 AND interacoes=0) AS sem_interacao,
+            SUM(js=1 AND duracao_ms < 2000) AS rapidas,
+            AVG(CASE WHEN js=1 THEN duracao_ms END) AS media_ms,
+            SUM(whatsapp + ligacao + formulario) AS contatos,
+            SUM(automacao) AS automacao,
+            COUNT(DISTINCT ua) AS uas,
+            MAX(ts) AS ultima,
+            MAX(CASE WHEN robo NOT IN ('', 'google') THEN robo END) AS robo,
+            SUM(robo = 'google') AS google_qtd,
+            GROUP_CONCAT(DISTINCT dispositivo) AS dispositivos
+        FROM visitas WHERE ts >= ? GROUP BY ip", [$desde])->fetchAll();
+    $hosts = [];
+    foreach (hv_q('SELECT ip, host FROM ip_info')->fetchAll() as $r) $hosts[$r['ip']] = $r['host'];
+    $excl = array_flip(hv_q('SELECT ip FROM excluidos')->fetchAll(PDO::FETCH_COLUMN));
+    $cliques24 = [];
+    foreach (hv_q("SELECT ip, COUNT(*) c FROM visitas WHERE origem='google_ads' AND ts >= ? GROUP BY ip", [time() - 86400])->fetchAll() as $r) $cliques24[$r['ip']] = (int)$r['c'];
+
+    $out = [];
+    foreach ($linhas as $r) {
+        $ip = $r['ip'];
+        $host = $hosts[$ip] ?? null;
+        $motivos = [];
+        $pts = 0;
+        $google = (int)$r['google_qtd'] === (int)$r['visitas'] || ($host && preg_match('/\.(googlebot|google)\.com$/', $host));
+        $r['robo'] = (string)($r['robo'] ?? '');
+        $c = (int)$r['cliques_ads'];
+        $c24 = $cliques24[$ip] ?? 0;
+        if ($c >= 3) { $pts += 3; $motivos[] = "$c cliques no anúncio"; }
+        elseif ($c == 2) { $pts += 1; $motivos[] = '2 cliques no anúncio'; }
+        if ($c24 >= 3) { $pts += 1; $motivos[] = "$c24 cliques em 24 h"; }
+        if ((int)$r['sem_js'] > 0 && (int)$r['sem_js'] == (int)$r['visitas']) { $pts += 3; $motivos[] = 'não carregou a página de verdade (sem JavaScript)'; }
+        if ($r['robo'] !== '' && !$google) { $pts += 4; $motivos[] = 'robô: ' . $r['robo']; }
+        if ((int)$r['automacao'] > 0) { $pts += 4; $motivos[] = 'navegador controlado por robô'; }
+        if ((int)$r['rapidas'] > 0 && (int)$r['rapidas'] >= ((int)$r['visitas'] - (int)$r['sem_js'])) { $pts += 2; $motivos[] = 'saiu em menos de 2 s'; }
+        $comJs = (int)$r['visitas'] - (int)$r['sem_js'];
+        if ($comJs > 0 && (int)$r['sem_interacao'] == $comJs) { $pts += 1; $motivos[] = 'nenhum toque, clique ou rolagem'; }
+        $dc = $host !== null && $host !== '' && preg_match(HV_PADRAO_DATACENTER, $host);
+        if ($dc && !$google) { $pts += 4; $motivos[] = 'IP de servidor/datacenter'; }
+        if ((int)$r['contatos'] > 0) { $pts -= 4; $motivos[] = 'clicou em WhatsApp/ligar (provável cliente)'; }
+
+        // IP compartilhado (operadora móvel / CGNAT): bloquear pode barrar clientes reais.
+        $celular = str_contains((string)$r['dispositivos'], 'celular') || str_contains((string)$r['dispositivos'], 'tablet');
+        $compartilhado = !$dc && !$google && (
+            (int)$r['uas'] >= 3
+            || ($celular && ($host === '' || ($host && preg_match('/mobile|movel|móvel|3g|4g|5g|lte|gprs|cgnat|wap|dynamic|dinamico|dyn\./i', $host))))
+            || str_contains($ip, ':') && $celular
+        );
+
+        $nivel = $google ? 'google' : ($pts >= 5 ? 'alto' : ($pts >= 3 ? 'medio' : 'baixo'));
+        $out[] = $r + [
+            'host' => $host,
+            'pontos' => $pts,
+            'nivel' => $nivel,
+            'motivos' => $motivos,
+            'datacenter' => (bool)$dc,
+            'compartilhado' => $compartilhado,
+            'excluido' => isset($excl[$ip]),
+        ];
+    }
+    $ordem = ['alto' => 0, 'medio' => 1, 'baixo' => 2, 'google' => 3];
+    usort($out, fn($a, $b) => [$ordem[$a['nivel']], -$a['pontos'], -$a['cliques_ads'], -$a['ultima']]
+                         <=> [$ordem[$b['nivel']], -$b['pontos'], -$b['cliques_ads'], -$b['ultima']]);
+    return $out;
+}
+
+function hv_limpar_antigos(): void
+{
+    $limite = time() - HV_RETENCAO_DIAS * 86400;
+    hv_q('DELETE FROM visitas WHERE ts < ?', [$limite]);
+    hv_q('DELETE FROM ip_info WHERE checado < ?', [time() - 30 * 86400]);
+    hv_q('DELETE FROM tentativas WHERE ts < ?', [time() - 86400]);
+}
+
+function h($s): string
+{
+    return htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function hv_data(int $ts): string
+{
+    return (new DateTime('@' . $ts))->setTimezone(new DateTimeZone(HV_TZ))->format('d/m H:i');
+}

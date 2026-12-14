@@ -1,0 +1,31 @@
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f3f5f9;color:#14213d}
+a{color:#0b5cad}main{max-width:1400px;margin:0 auto;padding:16px}
+.barra{display:flex;gap:16px;align-items:center;flex-wrap:wrap;background:#061a40;color:#fff;padding:12px 16px}
+.barra nav{display:flex;gap:6px;flex:1}.barra nav a{color:#cfe0ff;text-decoration:none;padding:4px 10px;border-radius:6px}
+.barra nav a.ativo{background:#fff;color:#061a40}.barra form{margin:0}
+button{font:inherit;background:#0b5cad;color:#fff;border:0;border-radius:8px;padding:9px 14px;cursor:pointer}
+button.sec{background:#e3e8f0;color:#14213d}button.link{background:none;color:#cfe0ff;padding:4px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.cards div{background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 3px #0001;color:#4a5568}
+.cards span{display:block;font-size:28px;font-weight:700;color:#14213d}.cards .ruim span{color:#c0392b}.cards .bom span{color:#1e8449}
+.abas{display:flex;gap:4px;border-bottom:2px solid #d8dee9;margin-bottom:12px;flex-wrap:wrap}
+.abas a,.filtros a{padding:8px 12px;text-decoration:none;border-radius:8px 8px 0 0}.abas a.ativo{background:#fff;font-weight:700}
+.filtros a{border-radius:6px;padding:3px 8px}.filtros a.ativo{background:#061a40;color:#fff}
+.acoes{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}.check{display:flex;gap:6px;align-items:center;font-size:13px}
+#contagem{font-weight:600;color:#1e8449}textarea#saida{width:100%;height:140px;margin-bottom:10px}
+.rolagem{overflow-x:auto;background:#fff;border-radius:12px;box-shadow:0 1px 3px #0001}
+table{border-collapse:collapse;width:100%}th,td{padding:7px 9px;border-bottom:1px solid #edf0f5;text-align:left;vertical-align:top}
+th{background:#f8fafc;font-size:12px;text-transform:uppercase;color:#64748b;position:sticky;top:0}
+.peq{font-size:12px;color:#4a5568;max-width:320px}tr.excluido{opacity:.55}tr.suspeita{background:#fff7f5}
+.nivel{padding:2px 8px;border-radius:99px;font-size:12px;font-weight:700;white-space:nowrap}
+.nivel.alto{background:#fde2e1;color:#b42318}.nivel.medio{background:#fef0c7;color:#93370d}.nivel.baixo{background:#e7f6ec;color:#1e7a43}.nivel.google{background:#e0ecff;color:#1d4ed8}
+.tag{display:inline-block;background:#e3e8f0;border-radius:6px;padding:1px 6px;margin-left:4px;font-size:11px}
+.tag.aviso{background:#fef0c7;color:#93370d}.tag.ruim{background:#fde2e1;color:#b42318}.bom-txt{color:#1e8449;font-weight:600}
+.alerta{padding:10px 14px;border-radius:8px}.alerta.ok{background:#e7f6ec}.alerta.erro{background:#fde2e1}.alerta.aviso{background:#fef0c7}
+.dica{color:#4a5568;font-size:13px;max-width:900px}.texto{background:#fff;border-radius:12px;padding:8px 20px 16px;max-width:900px}
+pre{background:#061a40;color:#fff;padding:10px;border-radius:8px;overflow:auto}
+.login{max-width:360px;margin:12vh auto;background:#fff;padding:28px;border-radius:14px;box-shadow:0 4px 20px #0002}
+.login h1{margin:0}.sub{color:#64748b;margin-top:4px}label{display:block;margin:12px 0;font-weight:600}
+label input{display:block;width:100%;margin-top:4px;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}
+.estreito{max-width:360px}.login button{width:100%;margin-top:6px}
+.check{display:flex;font-weight:400;margin:0}.check input{display:inline;width:auto;margin:0}
