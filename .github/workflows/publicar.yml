@@ -36,12 +36,16 @@ jobs:
           IP=$(dig +short "$FTP_HOST" A | grep -E '^[0-9.]+$' | tail -1)
           [ -n "$IP" ] || { echo "::error::Não consegui descobrir o IP de $FTP_HOST"; exit 1; }
           echo "$IP hidropr-deploy.prodns.com.br" | sudo tee -a /etc/hosts >/dev/null
+          # Remove quebras de linha coladas sem querer junto com a senha.
+          FTP_PASSWORD="$(printf '%s' "$FTP_PASSWORD" | tr -d '\r\n')"
+          echo "Senha recebida: ${#FTP_PASSWORD} caracteres; usuário: $FTP_USER"
           export LFTP_PASSWORD="$FTP_PASSWORD"
           lftp --env-password -u "$FTP_USER" hidropr-deploy.prodns.com.br <<LFTP
           set ftp:ssl-force true
           set ftp:ssl-protect-data true
           set ssl:verify-certificate true
-          set net:max-retries 3
+          set net:max-retries 2
+          debug 3
           set net:timeout 30
           mirror --reverse --verbose --only-newer --no-perms --parallel=3 \
             --exclude-glob .git* --exclude-glob .DS_Store \
