@@ -3,7 +3,7 @@
 if (!isset($lista) || !function_exists('hv_data')) { http_response_code(404); exit; }
 ?>
 <div class="rolagem"><table>
-  <thead><tr><th>Quando</th><th>IP</th><th>Origem</th><th>Dispositivo</th><th>Tempo</th><th>Interações</th><th>Rolagem</th><th>Contato</th><th>Campanha / palavra / rede</th><th>Observações</th></tr></thead>
+  <thead><tr><th>Quando</th><th>IP</th><th>Localização</th><th>Origem</th><th>Dispositivo</th><th>Tempo</th><th>Interações</th><th>Rolagem</th><th>Contato</th><th>Campanha / palavra / rede</th><th>Observações</th></tr></thead>
   <tbody>
   <?php foreach ($lista as $v):
       $obs = [];
@@ -16,6 +16,7 @@ if (!isset($lista) || !function_exists('hv_data')) { http_response_code(404); ex
     <tr class="<?= $obs && !$contato ? 'suspeita' : '' ?>">
       <td class="peq"><?= hv_data((int)$v['ts']) ?></td>
       <td><a href="<?= h($url(['ip' => $v['ip']])) ?>"><?= h($v['ip']) ?></a></td>
+      <td class="peq"><?= h(hv_geo($v['ip'])) ?: '—' ?></td>
       <td><?= h($nomesOrigem[$v['origem']] ?? $v['origem']) ?><?php if ($v['origem'] !== 'google_ads' && $v['clique_id'] !== ''): ?><br><small><?= h($v['clique_id']) ?></small><?php endif ?></td>
       <td class="peq" title="<?= h($v['ua']) ?>"><?= h($v['dispositivo']) ?><br><small><?= h($v['sistema']) ?></small></td>
       <td><?= $v['js'] ? number_format((float)$v['duracao_ms'] / 1000, 1, ',', '') . ' s' : '—' ?></td>
@@ -26,6 +27,6 @@ if (!isset($lista) || !function_exists('hv_data')) { http_response_code(404); ex
       <td class="peq"><?= h(implode('; ', $obs)) ?></td>
     </tr>
   <?php endforeach ?>
-  <?php if (!$lista): ?><tr><td colspan="10">Nenhuma visita no período.</td></tr><?php endif ?>
+  <?php if (!$lista): ?><tr><td colspan="11">Nenhuma visita no período.</td></tr><?php endif ?>
   </tbody>
 </table></div>

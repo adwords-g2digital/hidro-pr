@@ -149,7 +149,7 @@ function topo(string $titulo): void
 { ?><!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title><?= h($titulo) ?> · Hidro PR</title>
-<link rel="stylesheet" href="painel.css?v=3"></head><body>
+<link rel="stylesheet" href="painel.css?v=4"></head><body>
 <?php }
 
 if (!$logado) {
@@ -227,7 +227,7 @@ topo('Painel'); ?>
     foreach ($ips as $i) if ($i['ip'] === $ipDetalhe) $info = $i;
     $vs = hv_q('SELECT * FROM visitas WHERE ip=? ORDER BY ts DESC LIMIT 300', [$ipDetalhe])->fetchAll(); ?>
   <h2>IP <?= h($ipDetalhe) ?></h2>
-  <p>Provedor (DNS reverso): <strong><?= h($info['host'] ?? '') ?: 'sem nome' ?></strong>
+  <p>Localização aproximada: <strong><?= h(hv_geo($ipDetalhe)) ?: 'desconhecida' ?></strong> · Provedor (DNS reverso): <strong><?= h($info['host'] ?? '') ?: 'sem nome' ?></strong>
     <?php if ($info): ?> · Suspeita: <span class="nivel <?= h($info['nivel']) ?>"><?= h($info['nivel']) ?></span> (<?= h(implode('; ', $info['motivos'])) ?>)<?php endif ?></p>
   <?php if ($info && $info['compartilhado']): ?><p class="alerta aviso">⚠ Este IP parece ser compartilhado (operadora de celular ou internet com CGNAT). Bloquear pode impedir que clientes reais vejam o anúncio.</p><?php endif ?>
   <?php $lista = $vs; include __DIR__ . '/tabela-visitas.php'; ?>
@@ -248,7 +248,7 @@ topo('Painel'); ?>
     </div>
     <textarea id="saida" readonly hidden></textarea>
     <div class="rolagem"><table>
-      <thead><tr><th><input type="checkbox" id="todos" title="Marcar todos"></th><th>IP</th><th>Suspeita</th><th>Cliques Ads</th><th>Visitas</th><th>Tempo médio</th><th>Dispositivo</th><th>Provedor</th><th>Motivos</th><th>Última</th></tr></thead>
+      <thead><tr><th><input type="checkbox" id="todos" title="Marcar todos"></th><th>IP</th><th>Localização</th><th>Suspeita</th><th>Cliques Ads</th><th>Visitas</th><th>Tempo médio</th><th>Dispositivo</th><th>Provedor</th><th>Motivos</th><th>Última</th></tr></thead>
       <tbody>
       <?php foreach ($ips as $i):
           if ($i['nivel'] === 'baixo' && (int)$i['cliques_ads'] < 1) continue;
@@ -258,6 +258,7 @@ topo('Painel'); ?>
           <td><a href="<?= h($url(['ip' => $i['ip']])) ?>"><?= h($i['ip']) ?></a>
             <?php if ($i['excluido']): ?><small class="tag">já excluído</small><?php endif ?>
             <?php if ($i['compartilhado']): ?><small class="tag aviso" title="Pode ser operadora de celular/CGNAT: bloquear pode barrar clientes reais">⚠ IP compartilhado</small><?php endif ?></td>
+          <td class="peq"><?= h(hv_geo($i['ip'])) ?: '—' ?></td>
           <td><span class="nivel <?= h($i['nivel']) ?>"><?= $i['nivel'] === 'google' ? 'robô do Google (normal)' : h($i['nivel']) ?></span></td>
           <td><?= (int)$i['cliques_ads'] ?></td>
           <td><?= (int)$i['visitas'] ?></td>
@@ -352,6 +353,7 @@ topo('Painel'); ?>
     </form>
   </section>
 <?php endif ?>
+<p class="rodape"><?php if (!hv_geo_disponivel()): ?>A localização dos IPs aparece depois que a base de localização for instalada pela publicação automática. <?php endif ?><a href="https://db-ip.com" rel="noopener" target="_blank">IP Geolocation by DB-IP</a> · a localização é aproximada (em celular costuma mostrar a cidade da central da operadora).</p>
 </main>
 <script src="painel.js?v=1"></script>
 </body></html>

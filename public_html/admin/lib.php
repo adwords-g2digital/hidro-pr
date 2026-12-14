@@ -286,3 +286,69 @@ function hv_data(int $ts): string
 {
     return (new DateTime('@' . $ts))->setTimezone(new DateTimeZone(HV_TZ))->format('d/m H:i');
 }
+
+/* ---------- Localização do IP (base DB-IP Lite no próprio servidor; nenhum IP é enviado a terceiros) ---------- */
+
+function hv_geo_arquivo(): string
+{
+    $root = rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
+    return (getenv('HV_GEO_ARQUIVO') ?: '') ?: dirname($root !== '' ? $root : dirname(__DIR__)) . '/hidropr-geo/dbip-city-lite.mmdb';
+}
+
+/** "Londrina, PR" (Brasil) ou "Cidade, País". Vazio se não houver base ou o IP não for encontrado. */
+function hv_geo(string $ip): string
+{
+    static $leitor = false, $cache = [];
+    if (isset($cache[$ip])) return $cache[$ip];
+    if ($leitor === false) {
+        $leitor = null;
+        $arq = hv_geo_arquivo();
+        if (is_file($arq)) {
+            spl_autoload_register(function (string $classe): void {
+                if (str_starts_with($classe, 'MaxMind\\Db\\')) {
+                    $f = __DIR__ . '/vendor/' . str_replace('\\', '/', $classe) . '.php';
+                    if (is_file($f)) require $f;
+                }
+            });
+            try { $leitor = new MaxMind\Db\Reader($arq); } catch (Throwable $e) { error_log('Hidro PR geo: ' . $e->getMessage()); }
+        }
+    }
+    if (!$leitor) return $cache[$ip] = '';
+    try { $d = $leitor->get($ip); } catch (Throwable $e) { $d = null; }
+    if (!is_array($d)) return $cache[$ip] = '';
+    $nome = fn($x) => is_array($x['names'] ?? null) ? (string)($x['names']['pt-BR'] ?? $x['names']['en'] ?? reset($x['names'])) : '';
+    $cidade = $nome($d['city'] ?? []);
+    $estado = $nome($d['subdivisions'][0] ?? []);
+    $paisIso = (string)($d['country']['iso_code'] ?? '');
+    $partes = [];
+    if ($cidade !== '') $partes[] = $cidade;
+    if ($paisIso === 'BR') {
+        $uf = HV_UF[hv_sem_acento($estado)] ?? $estado;
+        if ($uf !== '') $partes[] = $uf;
+        if (!$partes) $partes[] = 'Brasil';
+    } else {
+        $pais = $nome($d['country'] ?? []);
+        if ($pais !== '' || $paisIso !== '') $partes[] = $pais !== '' ? $pais : $paisIso;
+    }
+    return $cache[$ip] = implode(', ', $partes);
+}
+
+function hv_sem_acento(string $s): string
+{
+    $t = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $s);
+    return strtolower(trim((string)($t !== false ? $t : $s)));
+}
+
+function hv_geo_disponivel(): bool
+{
+    return is_file(hv_geo_arquivo());
+}
+
+const HV_UF = [
+    'acre' => 'AC', 'alagoas' => 'AL', 'amapa' => 'AP', 'amazonas' => 'AM', 'bahia' => 'BA', 'ceara' => 'CE',
+    'distrito federal' => 'DF', 'federal district' => 'DF', 'espirito santo' => 'ES', 'goias' => 'GO', 'maranhao' => 'MA',
+    'mato grosso' => 'MT', 'mato grosso do sul' => 'MS', 'minas gerais' => 'MG', 'para' => 'PA', 'paraiba' => 'PB',
+    'parana' => 'PR', 'pernambuco' => 'PE', 'piaui' => 'PI', 'rio de janeiro' => 'RJ', 'rio grande do norte' => 'RN',
+    'rio grande do sul' => 'RS', 'rondonia' => 'RO', 'roraima' => 'RR', 'santa catarina' => 'SC', 'sao paulo' => 'SP',
+    'sergipe' => 'SE', 'tocantins' => 'TO',
+];

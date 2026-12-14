@@ -6,3 +6,5 @@
   Require all denied
 </FilesMatch>
 Options -Indexes
+# Biblioteca de leitura da base de localização: só usada internamente.
+RedirectMatch 403 ^/admin/vendor/

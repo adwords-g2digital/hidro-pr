@@ -7,6 +7,7 @@ Site da Desentupidora Hidro PR (Londrina) com monitor de cliques inválidos.
   em `../hidropr-antifraude-dados/` (fora da área pública). Não há banco MySQL nem instalação.
 - `antifraude.js` + `coleta.php` medem tempo na página, rolagem e cliques em WhatsApp/ligar.
 - Painel privado: `https://hidroprdesentupidora.com.br/admin` (usuário `hidropr`; senha definida em `admin/config.php` como hash e trocável no painel).
+- Localização aproximada dos IPs: base gratuita [DB-IP Lite](https://db-ip.com) (CC BY 4.0) guardada em `~/hidropr-geo/` no servidor e atualizada todo mês pela publicação automática (dia 3). Leitura com `admin/vendor/MaxMind` (Apache 2.0). Nenhum IP é enviado a terceiros.
 - Visitas são apagadas após 90 dias (LGPD). Política em `politica-de-privacidade.html`.
 
 ## Publicação
