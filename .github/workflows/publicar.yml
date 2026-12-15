@@ -6,7 +6,7 @@ on:
     paths: ['public_html/**', '.github/workflows/publicar.yml']
   workflow_dispatch:
   schedule:
-    - cron: '17 9 3 * *' # todo dia 3, para atualizar a base de localização dos IPs
+    - cron: '17 9 3 * *' # todo dia 3, para atualizar as bases (localização, dono do IP, datacenter e VPN)
 
 concurrency:
   group: publicar
@@ -56,42 +56,77 @@ jobs:
           bye
           LFTP
 
-      - name: Atualizar base de localização dos IPs (DB-IP Lite, mensal)
+      - name: Atualizar bases (localização, dono do IP, faixas de datacenter e VPN), mensal
         timeout-minutes: 45
         run: |
           set -uo pipefail
-          # Comandos FTP sempre por heredoc (mesmo formato do envio do site) e com limite de tempo.
+          # Comandos FTP sempre por heredoc/<<< e com limite de tempo (lftp -e travou no Actions).
           ftp() { timeout "$1" lftp --env-password -u "$FTP_USER" "$FTP_NOME_TLS" <<< "set cmd:fail-exit false
-          debug 2
           $2
           bye"; }
-          rm -f versao-servidor.txt
-          ftp 90 "get hidropr-geo/versao.txt -o versao-servidor.txt" 2>&1 | grep -E '^<--- (2|4|5)' | tail -5 || true
-          ATUAL=$(cat versao-servidor.txt 2>/dev/null | tr -d '\r\n ' || true)
-          echo "Versão no servidor: ${ATUAL:-nenhuma}"
-          VER=""
-          for v in "$(date -u +%Y-%m)" "$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)"; do
-            if [ "$ATUAL" = "$v" ]; then echo "Base já está atualizada ($v)."; exit 0; fi
-            echo "Baixando dbip-city-lite-$v..."
-            if curl -fsSL --retry 2 --connect-timeout 20 --max-time 900 -o geo.mmdb.gz "https://download.db-ip.com/free/dbip-city-lite-$v.mmdb.gz"; then VER=$v; break; fi
+          MES="$(date -u +%Y-%m)"; MES_ANT="$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)"
+          rm -f versoes-servidor.txt
+          ftp 90 "get hidropr-geo/versoes.txt -o versoes-servidor.txt" >/dev/null 2>&1 || true
+          versao_no_servidor() { grep -E "^$1=" versoes-servidor.txt 2>/dev/null | cut -d= -f2 | tr -d '\r '; }
+          # Compatibilidade: a primeira versão guardava só a da cidade em versao.txt.
+          if [ -z "$(versao_no_servidor city)" ]; then
+            ftp 90 "get hidropr-geo/versao.txt -o v-city.txt" >/dev/null 2>&1 || true
+            [ -s v-city.txt ] && echo "city=$(tr -d '\r\n ' < v-city.txt)" >> versoes-servidor.txt
+          fi
+          cp versoes-servidor.txt versoes.txt 2>/dev/null || : > versoes.txt
+          enviar=""
+          definir_versao() { grep -vE "^$1=" versoes.txt > v.tmp || true; echo "$1=$2" >> v.tmp; mv v.tmp versoes.txt; }
+
+          # DB-IP Lite (CC BY 4.0): cidade e dono do IP (ASN).
+          for base in city asn; do
+            atual="$(versao_no_servidor $base)"; ok=""
+            for v in "$MES" "$MES_ANT"; do
+              if [ "$atual" = "$v" ]; then echo "dbip-$base já atualizada ($v)."; ok=1; break; fi
+              if curl -fsSL --retry 2 --connect-timeout 20 --max-time 900 -o "$base.mmdb.gz" "https://download.db-ip.com/free/dbip-$base-lite-$v.mmdb.gz"; then
+                gunzip -f "$base.mmdb.gz"
+                if [ "$(stat -c %s $base.mmdb)" -gt 1000000 ]; then
+                  enviar="$enviar dbip-$base-lite.mmdb"; mv "$base.mmdb" "dbip-$base-lite.mmdb"; definir_versao "$base" "$v"; echo "dbip-$base $v baixada."
+                fi
+                ok=1; break
+              fi
+            done
+            [ -n "$ok" ] || echo "::warning::Não consegui baixar dbip-$base agora."
           done
-          if [ -z "$VER" ]; then echo "::warning::Não consegui baixar a base de localização agora; o site segue normal."; exit 0; fi
-          echo "Baixado: $(du -h geo.mmdb.gz | cut -f1)"
-          gunzip -f geo.mmdb.gz
-          [ "$(stat -c %s geo.mmdb)" -gt 10000000 ] || { echo "::warning::Arquivo de localização veio pequeno demais; ignorado."; exit 0; }
-          echo "$VER" > versao.txt
-          INICIO=$(date +%s)
-          ftp 2400 "mkdir -p hidropr-geo
-          put geo.mmdb -o hidropr-geo/dbip-city-lite.mmdb.novo
-          rm hidropr-geo/dbip-city-lite.mmdb
-          mv hidropr-geo/dbip-city-lite.mmdb.novo hidropr-geo/dbip-city-lite.mmdb
-          put versao.txt -o hidropr-geo/versao.txt
-          cls -l hidropr-geo/" 2>&1 | grep -vE '^(--->|<---|\*\*\*\*|---- )' | tail -10
-          ftp 90 "get hidropr-geo/versao.txt -o confere.txt" >/dev/null 2>&1 || true
-          if [ "$(cat confere.txt 2>/dev/null | tr -d '\r\n ')" = "$VER" ]; then
-            echo "Base de localização $VER enviada ($(du -h geo.mmdb | cut -f1)) em $(( $(date +%s) - INICIO ))s."
+
+          # Faixas de datacenter e VPN (X4BNet/lists_vpn, licença MIT), renovadas uma vez por mês.
+          if [ "$(versao_no_servidor faixas)" != "$MES" ]; then
+            if git clone -q --depth 1 https://github.com/X4BNet/lists_vpn x4b; then
+              for l in datacenter vpn; do
+                python3 .github/scripts/gerar_faixas.py "x4b/output/$l/ipv4.txt" "faixas-$l-v4.bin" \
+                  && python3 .github/scripts/gerar_faixas.py "x4b/output/$l/ipv6.txt" "faixas-$l-v6.bin" \
+                  && enviar="$enviar faixas-$l-v4.bin faixas-$l-v6.bin"
+              done
+              definir_versao faixas "$MES"
+            else
+              echo "::warning::Não consegui baixar as listas de datacenter/VPN agora."
+            fi
           else
-            echo "::error::Falha ao enviar a base de localização."; exit 1
+            echo "Faixas de datacenter/VPN já atualizadas ($MES)."
+          fi
+
+          if [ -z "$enviar" ]; then echo "Nenhuma base para enviar."; exit 0; fi
+          cmds="mkdir -p hidropr-geo"
+          for f in $enviar; do
+            cmds="$cmds
+          put $f -o hidropr-geo/$f.novo
+          rm hidropr-geo/$f
+          mv hidropr-geo/$f.novo hidropr-geo/$f"
+          done
+          cmds="$cmds
+          put versoes.txt -o hidropr-geo/versoes.txt
+          cls -l hidropr-geo/"
+          INICIO=$(date +%s)
+          ftp 2400 "$cmds" 2>&1 | grep -E 'hidropr-geo/|Access failed|Fatal' | grep -v 'No such file' | tail -15
+          ftp 90 "get hidropr-geo/versoes.txt -o confere.txt" >/dev/null 2>&1 || true
+          if cmp -s versoes.txt confere.txt; then
+            echo "Bases enviadas:$enviar ($(( $(date +%s) - INICIO ))s)"; cat versoes.txt
+          else
+            echo "::error::Falha ao enviar as bases."; exit 1
           fi
 
       - name: Conferir o site e o painel
@@ -108,6 +143,8 @@ jobs:
           checar "Painel /admin abre" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$S/admin/")"
           checar "Arquivo de senha protegido" 403 "$(curl -s -o /dev/null -w '%{http_code}' "$S/admin/config.php")"
           checar "Gráfico interno protegido" 403 "$(curl -s -o /dev/null -w '%{http_code}' "$S/admin/grafico.php")"
+          checar "Modelo do script protegido" 403 "$(curl -s -o /dev/null -w '%{http_code}' "$S/admin/script-modelo.php")"
+          checar "API recusa acesso sem código" 403 "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'acao=lista&token=x' "$S/admin/api.php")"
           checar "Biblioteca interna protegida" 403 "$(curl -s -o /dev/null -w '%{http_code}' "$S/admin/vendor/MaxMind/Db/Reader.php")"
           checar "Coleta de tempo na página" 204 "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' "$S/coleta.php")"
           checar "Política de privacidade" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$S/politica-de-privacidade.html")"

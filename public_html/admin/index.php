@@ -17,6 +17,7 @@ if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(16));
 $cfg = require __DIR__ . '/config.php';
 try {
     hv_db();
+    hv_migrar();
 } catch (Throwable $e) {
     http_response_code(500);
     exit('O monitor não conseguiu criar o banco de dados: ' . h($e->getMessage()));
@@ -134,6 +135,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $eu = usuario_por_id((int)$eu['id']);
                 $ehAdmin = $eu['funcao'] === 'admin';
             }
+        } elseif ($acao === 'auto_token') {
+            hv_salvar_ajuste('auto_token', bin2hex(random_bytes(24)));
+            $msg = 'Novo código gerado. Copie o script de novo e substitua o antigo no Google Ads (o antigo deixa de funcionar).';
+        } elseif ($acao === 'auto_salvar') {
+            hv_salvar_ajuste('auto_ativo', !empty($_POST['ativo']) ? '1' : '0');
+            hv_salvar_ajuste('auto_limiar_compartilhado', (string)max(5, min(500, (int)($_POST['limiar'] ?? 20))));
+            $msg = 'Configuração da exclusão automática salva.';
         } elseif ($acao === 'salvar_area') {
             $texto = trim(str_replace("\r", '', mb_substr((string)($_POST['cidades'] ?? ''), 0, 5000)));
             hv_q("INSERT OR REPLACE INTO ajustes (chave, valor) VALUES ('area_cidades', ?)", [$texto]);
@@ -153,7 +161,7 @@ function topo(string $titulo): void
 { ?><!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title><?= h($titulo) ?> · Hidro PR</title>
-<link rel="stylesheet" href="painel.css?v=7"></head><body>
+<link rel="stylesheet" href="painel.css?v=8"></head><body>
 <?php }
 
 if (!$logado) {
@@ -176,7 +184,7 @@ if (!$logado) {
 hv_limpar_antigos();
 $dias = in_array((int)($_GET['dias'] ?? 7), [1, 7, 30, 90], true) ? (int)($_GET['dias'] ?? 7) : 7;
 $desde = time() - $dias * 86400;
-$abasPermitidas = $ehAdmin ? ['ips', 'visitas', 'campanhas', 'area', 'ajuda', 'conta'] : ['ips', 'visitas', 'campanhas'];
+$abasPermitidas = $ehAdmin ? ['ips', 'visitas', 'campanhas', 'area', 'auto', 'ajuda', 'conta'] : ['ips', 'visitas', 'campanhas'];
 $aba = in_array($_GET['aba'] ?? '', $abasPermitidas, true) ? $_GET['aba'] : 'ips';
 $ipDetalhe = filter_var($_GET['ip'] ?? '', FILTER_VALIDATE_IP) ?: '';
 
@@ -191,6 +199,7 @@ $r = hv_q("SELECT COUNT(*) total, SUM(origem='google_ads') ads, SUM(origem='orga
 $ips = hv_analisar_ips($desde);
 $suspeitos = array_filter($ips, fn($i) => in_array($i['nivel'], ['alto', 'medio'], true));
 $susp = hv_ips_suspeitos($ips);
+$origensExcl = hv_q('SELECT ip, origem FROM excluidos')->fetchAll(PDO::FETCH_KEY_PAIR);
 $porDia = hv_cliques_por_dia(30, $dias === 30 ? $susp : hv_ips_suspeitos(hv_analisar_ips(time() - 30 * 86400)));
 $hojeDados = end($porDia);
 $res = ['ads' => 0, 'susp' => 0, 'conv' => 0, 'fora' => 0];
@@ -238,6 +247,7 @@ topo('Painel'); ?>
   <a href="<?= h($url(['aba' => 'campanhas', 'ip' => null])) ?>" class="<?= $aba === 'campanhas' ? 'ativo' : '' ?>">Campanhas e palavras</a>
   <?php if ($ehAdmin): ?>
   <a href="<?= h($url(['aba' => 'area', 'ip' => null])) ?>" class="<?= $aba === 'area' ? 'ativo' : '' ?>">Área atendida</a>
+  <a href="<?= h($url(['aba' => 'auto', 'ip' => null])) ?>" class="<?= $aba === 'auto' ? 'ativo' : '' ?>">Exclusão automática</a>
   <a href="<?= h($url(['aba' => 'ajuda', 'ip' => null])) ?>" class="<?= $aba === 'ajuda' ? 'ativo' : '' ?>">Como usar</a>
   <a href="<?= h($url(['aba' => 'conta', 'ip' => null])) ?>" class="<?= $aba === 'conta' ? 'ativo' : '' ?>">Usuários e senha</a>
   <?php endif ?>
@@ -252,7 +262,7 @@ topo('Painel'); ?>
     foreach ($ips as $i) if ($i['ip'] === $ipDetalhe) $info = $i;
     $vs = hv_q('SELECT * FROM visitas WHERE ip=? ORDER BY ts DESC LIMIT 300', [$ipDetalhe])->fetchAll(); ?>
   <h2>IP <?= h($ipDetalhe) ?></h2>
-  <p>Localização aproximada: <strong><?= h(hv_geo($ipDetalhe)) ?: 'desconhecida' ?></strong> · Provedor (DNS reverso): <strong><?= h($info['host'] ?? '') ?: 'sem nome' ?></strong>
+  <p>Localização aproximada: <strong><?= h(hv_geo($ipDetalhe)) ?: 'desconhecida' ?></strong> · Dono do IP: <strong><?= h(hv_asn($ipDetalhe)['org']) ?: 'desconhecido' ?><?= hv_asn($ipDetalhe)['num'] ? ' (AS' . hv_asn($ipDetalhe)['num'] . ')' : '' ?></strong> · Provedor (DNS reverso): <strong><?= h($info['host'] ?? '') ?: 'sem nome' ?></strong>
     <?php if ($info): ?> · Suspeita: <span class="nivel <?= h($info['nivel']) ?>"><?= h($info['nivel']) ?></span> (<?= h(implode('; ', $info['motivos'])) ?>)<?php endif ?></p>
   <?php if ($info && $info['compartilhado']): ?><p class="alerta aviso">⚠ Este IP parece ser compartilhado (operadora de celular ou internet com CGNAT). Bloquear pode impedir que clientes reais vejam o anúncio.</p><?php endif ?>
   <?php $lista = $vs; include __DIR__ . '/tabela-visitas.php'; ?>
@@ -284,7 +294,7 @@ topo('Painel'); ?>
         <tr class="<?= $i['excluido'] ? 'excluido' : '' ?>">
           <td><input type="checkbox" name="ips[]" value="<?= h($i['ip']) ?>" <?= $i['compartilhado'] ? 'data-compartilhado="1"' : '' ?> <?= $auto ? 'checked' : '' ?>></td>
           <td><a href="<?= h($url(['ip' => $i['ip']])) ?>"><?= h($i['ip']) ?></a>
-            <?php if ($i['excluido']): ?><small class="tag">já excluído</small><?php endif ?>
+            <?php if ($i['excluido']): ?><small class="tag">já excluído<?= ($origensExcl[$i['ip']] ?? '') === 'auto' ? ' (auto)' : '' ?></small><?php endif ?>
             <?php if ($i['compartilhado']): ?><small class="tag aviso" title="Pode ser operadora de celular/CGNAT: bloquear pode barrar clientes reais">⚠ IP compartilhado</small><?php endif ?></td>
           <td class="peq"><?= h(hv_geo($i['ip'])) ?: '—' ?><?= $i['fora_area'] ? ' <small class="tag aviso">fora da área</small>' : '' ?></td>
           <td><span class="nivel <?= h($i['nivel']) ?>"><?= $i['nivel'] === 'google' ? 'robô do Google (normal)' : h($i['nivel']) ?></span></td>
@@ -292,7 +302,7 @@ topo('Painel'); ?>
           <td><?= (int)$i['visitas'] ?></td>
           <td><?= $i['media_ms'] !== null ? number_format((float)$i['media_ms'] / 1000, 1, ',', '') . ' s' : '—' ?></td>
           <td><?= h($i['dispositivos']) ?></td>
-          <td class="peq"><?= $i['host'] === null ? '<i>verificando…</i>' : (h($i['host']) ?: '<i>sem nome</i>') ?><?= $i['datacenter'] ? ' <small class="tag ruim">datacenter</small>' : '' ?></td>
+          <td class="peq"><?php if ($i['asn']['org'] !== ''): ?><b><?= h($i['asn']['org']) ?></b><br><?php endif ?><?= $i['host'] === null ? '<i>verificando…</i>' : (h($i['host']) ?: '<i>sem nome</i>') ?><?= $i['datacenter'] ? ' <small class="tag ruim">datacenter</small>' : '' ?><?= $i['vpn'] ? ' <small class="tag ruim">VPN</small>' : '' ?></td>
           <td class="peq"><?= h(implode('; ', $i['motivos'])) ?></td>
           <td class="peq"><?= hv_data((int)$i['ultima']) ?></td>
         </tr>
@@ -373,6 +383,59 @@ topo('Painel'); ?>
     </tbody>
   </table></div>
   <p class="dica">Rede: Pesquisa Google = resultados do Google; Parceiros de pesquisa = outros sites de busca do Google, onde costuma haver mais clique inválido.</p>
+
+<?php elseif ($aba === 'auto'):
+    if (hv_ajuste('auto_token', '') === '') hv_salvar_ajuste('auto_token', bin2hex(random_bytes(24)));
+    $painelUrl = ($https ? 'https' : 'http') . '://' . preg_replace('/[^a-z0-9.\-:]/i', '', (string)($_SERVER['HTTP_HOST'] ?? 'hidroprdesentupidora.com.br')) . '/admin/api.php';
+    $script = strtr(require __DIR__ . '/script-modelo.php', ['{{PAINEL}}' => $painelUrl, '{{TOKEN}}' => hv_ajuste('auto_token')]);
+    $ativo = hv_ajuste('auto_ativo', '1') === '1';
+    $contato = (int)hv_ajuste('auto_ultimo_contato', '0');
+    $agora = hv_ips_para_excluir();
+    $nAuto = (int)hv_q("SELECT COUNT(*) FROM excluidos WHERE origem='auto'")->fetchColumn(); ?>
+  <section class="texto largo">
+    <h2>Exclusão automática de IPs no Google Ads</h2>
+    <p>Um script dentro da sua conta do Google Ads consulta este painel <b>a cada hora</b>, exclui os IPs suspeitos nas campanhas de Pesquisa ativas e avisa o painel, que marca cada IP como "já excluído".</p>
+    <div class="cards">
+      <div class="<?= $ativo ? 'bom' : 'ruim' ?>"><span><?= $ativo ? 'Ligada' : 'Pausada' ?></span>situação</div>
+      <div><span><?= count($agora) ?></span>IPs na fila para excluir agora</div>
+      <div><span><?= $nAuto ?></span>IPs excluídos pelo script</div>
+      <div><span style="font-size:18px"><?= $contato ? hv_data($contato) : 'nunca' ?></span>último contato do script</div>
+    </div>
+    <?php if ($r0 = hv_ajuste('auto_ultimo_resultado')): ?><p class="dica">Último resultado: <?= h($r0) ?></p><?php endif ?>
+
+    <h3>Regras</h3>
+    <ul>
+      <li>Entram só IPs de suspeita <b>alta</b> que clicaram no anúncio nos últimos 7 dias e ainda não foram excluídos. Robôs do Google nunca entram.</li>
+      <li>IP compartilhado (celular/CGNAT) só entra em caso extremo: muitos cliques em 24 h, sem nenhuma interação e sem contato.</li>
+      <li>Limite de 500 IPs por campanha. Quando enche, o script libera primeiro os IPs que ele mesmo excluiu há mais tempo. Os que você excluiu na mão nunca são removidos.</li>
+    </ul>
+    <form method="post" class="estreito">
+      <input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><input type="hidden" name="acao" value="auto_salvar">
+      <label class="check"><input type="checkbox" name="ativo" value="1" <?= $ativo ? 'checked' : '' ?>> Exclusão automática ligada</label>
+      <label>IP compartilhado entra a partir de quantos cliques em 24 h?<input type="number" name="limiar" min="5" max="500" value="<?= (int)hv_ajuste('auto_limiar_compartilhado', '20') ?>"></label>
+      <button>Salvar</button>
+    </form>
+
+    <h3>Instalar o script (uma vez só)</h3>
+    <ol>
+      <li>Clique em <b>Copiar script</b> abaixo.</li>
+      <li>No Google Ads: <b>Ferramentas</b> › <b>Ações em massa</b> › <b>Scripts</b> › botão <b>+</b> › <b>Novo script</b>.</li>
+      <li>Apague o conteúdo que vem pronto, cole o script e dê um nome (ex.: <i>Hidro PR - exclusão de IPs</i>).</li>
+      <li>Clique em <b>Autorizar</b> e permita o acesso com a sua conta Google.</li>
+      <li>Clique em <b>Visualizar</b> (não altera nada) e confira o registro: ele mostra quais IPs seriam excluídos.</li>
+      <li>Se estiver tudo certo, clique em <b>Salvar</b>, depois em <b>Executar</b>, e em <b>Frequência</b> escolha <b>A cada hora</b>.</li>
+    </ol>
+    <p><button type="button" id="copiar-script">📋 Copiar script</button> <span id="script-ok" class="bom-txt"></span></p>
+    <textarea id="script" class="script" readonly rows="14"><?= h($script) ?></textarea>
+    <form method="post" onsubmit="return confirm('Gerar novo código? O script instalado no Google Ads para de funcionar até você colar o novo.')">
+      <input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><input type="hidden" name="acao" value="auto_token">
+      <p class="dica">O script tem um código secreto que dá acesso só à lista de IPs. Se achar que ele vazou, <button class="link-escuro">gere um novo código</button>.</p>
+    </form>
+    <?php if ($agora): ?>
+      <h3>Fila atual (<?= count($agora) ?>)</h3>
+      <p class="dica"><?= h(implode(' · ', array_slice($agora, 0, 60))) ?><?= count($agora) > 60 ? ' …' : '' ?></p>
+    <?php endif ?>
+  </section>
 
 <?php elseif ($aba === 'area'): ?>
   <section class="texto">
@@ -456,5 +519,5 @@ topo('Painel'); ?>
 <?php endif ?>
 <p class="rodape"><?php if (!hv_geo_disponivel()): ?>A localização dos IPs aparece depois que a base de localização for instalada pela publicação automática. <?php endif ?><a href="https://db-ip.com" rel="noopener" target="_blank">IP Geolocation by DB-IP</a> · a localização é aproximada (em celular costuma mostrar a cidade da central da operadora).</p>
 </main>
-<script src="painel.js?v=2"></script>
+<script src="painel.js?v=3"></script>
 </body></html>

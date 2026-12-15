@@ -49,3 +49,6 @@ tr.conversao{background:#eefaf2}.ruim-txt{color:#b42318;font-weight:600}tr.clica
 .filtros-form select{display:block;margin-top:3px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;max-width:220px;background:#fff}
 textarea.area{display:block;width:100%;max-width:420px;margin-top:6px;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}
 tr.divisoria td{background:#f1f5f9;font-weight:700;font-size:12px;text-transform:uppercase;color:#64748b;letter-spacing:.03em}
+textarea.script{width:100%;font:12px/1.4 ui-monospace,Consolas,monospace;padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc}
+button.link-escuro{background:none;color:#0b5cad;padding:0;text-decoration:underline;font-size:inherit}
+label input[type=number]{max-width:120px}

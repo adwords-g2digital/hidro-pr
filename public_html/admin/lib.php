@@ -177,6 +177,7 @@ function hv_registrar_visita(): string
 
 /* ---------- Análise ---------- */
 
+const HV_PADRAO_DATACENTER_ASN = '/hosting|host\b|cloud|data ?cent|datacenter|server|vps|dedicated|colocation|datapacket|cdn|amazon|google llc|microsoft|digitalocean|linode|akamai|ovh|hetzner|contabo|vultr|choopa|leaseweb|scaleway|oracle|alibaba|tencent|m247|hostinger|locaweb|kinghost|hostgator|hostdime|clouvider|psychz|quadranet|zenlayer|cogent|hurricane|vpn|proxy|surfshark|mullvad|packethub|tzulo|g-core|gcore/i';
 const HV_PADRAO_DATACENTER = '/amazonaws|compute\.|googleusercontent|1e100\.net|azure|cloudapp|microsoft|digitalocean|linode|akamai|ovh|hetzner|contabo|vultr|choopa|leaseweb|scaleway|oraclecloud|alibaba|aliyun|tencent|m247|hostinger|locaweb|kinghost|hostgator|hostdime|dedicated|dedicado|\bvps|servidor|server|\bcolo\b|datacenter|datacamp|cdn77|ovpn|vpn|proxy|tor-exit|clouvider|psychz|quadranet|serverion|stark-industries|zenlayer/i';
 
 /** Verifica o DNS reverso (nome do provedor) dos IPs ainda não consultados. */
@@ -209,6 +210,8 @@ function hv_analisar_ips(int $desde): array
             AVG(CASE WHEN js=1 THEN duracao_ms END) AS media_ms,
             SUM(whatsapp + ligacao + formulario) AS contatos,
             SUM(automacao) AS automacao,
+            SUM(js=1 AND fuso != '' AND fuso NOT LIKE 'America/%') AS fuso_fora,
+            SUM(js=1 AND idioma != '' AND LOWER(idioma) NOT LIKE 'pt%') AS idioma_fora,
             COUNT(DISTINCT ua) AS uas,
             MAX(ts) AS ultima,
             MAX(CASE WHEN robo NOT IN ('', 'google') THEN robo END) AS robo,
@@ -240,8 +243,17 @@ function hv_analisar_ips(int $desde): array
         if ((int)$r['rapidas'] > 0 && (int)$r['rapidas'] >= ((int)$r['visitas'] - (int)$r['sem_js'])) { $pts += 2; $motivos[] = 'saiu em menos de 2 s'; }
         $comJs = (int)$r['visitas'] - (int)$r['sem_js'];
         if ($comJs > 0 && (int)$r['sem_interacao'] == $comJs) { $pts += 1; $motivos[] = 'nenhum toque, clique ou rolagem'; }
-        $dc = $host !== null && $host !== '' && preg_match(HV_PADRAO_DATACENTER, $host);
-        if ($dc && !$google) { $pts += 4; $motivos[] = 'IP de servidor/datacenter'; }
+        $asn = hv_asn($ip);
+        $dcHost = $host !== null && $host !== '' && preg_match(HV_PADRAO_DATACENTER, $host);
+        $dcAsn = $asn['org'] !== '' && preg_match(HV_PADRAO_DATACENTER_ASN, $asn['org']);
+        $dcLista = hv_na_lista($ip, 'datacenter');
+        $vpn = hv_na_lista($ip, 'vpn') || ($host && preg_match('/vpn|proxy|tor-exit/i', $host));
+        $dc = $dcHost || $dcAsn || $dcLista;
+        if ($dc && !$google) { $pts += 5; $motivos[] = 'IP de servidor/datacenter' . ($asn['org'] !== '' ? ' (' . $asn['org'] . ')' : ''); }
+        if ($vpn && !$google) { $pts += $dc ? 1 : 5; $motivos[] = 'IP de VPN/proxy conhecido'; }
+        $paisGeo = hv_geo_dados($ip)['pais'];
+        if (!$google && (int)$r['fuso_fora'] > 0 && in_array($paisGeo, ['BR', ''], true)) { $pts += 2; $motivos[] = 'fuso horário do aparelho é de outro país (possível VPN)'; }
+        if (!$google && (int)$r['idioma_fora'] > 0 && (int)$r['idioma_fora'] == $comJs) { $pts += 1; $motivos[] = 'navegador em outro idioma'; }
         $fora = !$google && hv_fora_area($ip);
         if ($fora) { $pts += 1; $motivos[] = 'fora da área atendida (' . hv_geo($ip) . ')'; }
         if ((int)$r['contatos'] > 0) { $pts -= 4; $motivos[] = 'clicou em WhatsApp/ligar (provável cliente)'; }
@@ -261,6 +273,9 @@ function hv_analisar_ips(int $desde): array
             'nivel' => $nivel,
             'motivos' => $motivos,
             'datacenter' => (bool)$dc,
+            'vpn' => (bool)$vpn,
+            'asn' => $asn,
+            'cliques24' => $c24,
             'compartilhado' => $compartilhado,
             'fora_area' => $fora,
             'excluido' => isset($excl[$ip]),
@@ -293,10 +308,80 @@ function hv_data(int $ts): string
 
 /* ---------- Localização do IP (base DB-IP Lite no próprio servidor; nenhum IP é enviado a terceiros) ---------- */
 
-function hv_geo_arquivo(): string
+/** Pasta das bases (localização, dono do IP, faixas de datacenter/VPN), fora do public_html. */
+function hv_bases_dir(): string
 {
     $root = rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
-    return (getenv('HV_GEO_ARQUIVO') ?: '') ?: dirname($root !== '' ? $root : dirname(__DIR__)) . '/hidropr-geo/dbip-city-lite.mmdb';
+    return (getenv('HV_BASES_DIR') ?: '') ?: dirname($root !== '' ? $root : dirname(__DIR__)) . '/hidropr-geo';
+}
+
+function hv_geo_arquivo(): string
+{
+    return (getenv('HV_GEO_ARQUIVO') ?: '') ?: hv_bases_dir() . '/dbip-city-lite.mmdb';
+}
+
+/** Abre uma base .mmdb (null se não existir). */
+function hv_mmdb(string $arquivo): ?object
+{
+    static $abertos = [], $autoload = false;
+    if (array_key_exists($arquivo, $abertos)) return $abertos[$arquivo];
+    if (!is_file($arquivo)) return $abertos[$arquivo] = null;
+    if (!$autoload) {
+        $autoload = true;
+        spl_autoload_register(function (string $classe): void {
+            if (str_starts_with($classe, 'MaxMind\\Db\\')) {
+                $f = __DIR__ . '/vendor/' . str_replace('\\', '/', $classe) . '.php';
+                if (is_file($f)) require $f;
+            }
+        });
+    }
+    try { return $abertos[$arquivo] = new MaxMind\Db\Reader($arquivo); }
+    catch (Throwable $e) { error_log('Hidro PR base: ' . $e->getMessage()); return $abertos[$arquivo] = null; }
+}
+
+/** Dono do IP (base DB-IP ASN Lite): ['num' => 28359, 'org' => 'ZAAZ ...']. */
+function hv_asn(string $ip): array
+{
+    static $cache = [];
+    if (isset($cache[$ip])) return $cache[$ip];
+    $l = hv_mmdb(hv_bases_dir() . '/dbip-asn-lite.mmdb');
+    $d = null;
+    if ($l) { try { $d = $l->get($ip); } catch (Throwable $e) { $d = null; } }
+    return $cache[$ip] = [
+        'num' => (int)($d['autonomous_system_number'] ?? 0),
+        'org' => hv_cut((string)($d['autonomous_system_organization'] ?? ''), 120),
+    ];
+}
+
+/**
+ * Faixas de datacenter e de VPN (listas públicas X4BNet, MIT), gravadas pela publicação em
+ * arquivos binários ordenados: cada registro = início + fim do intervalo (4 bytes cada no IPv4, 16 no IPv6).
+ */
+function hv_na_lista(string $ip, string $lista): bool
+{
+    static $cache = [];
+    $chave = "$lista|$ip";
+    if (isset($cache[$chave])) return $cache[$chave];
+    $bin = @inet_pton($ip);
+    if ($bin === false) return $cache[$chave] = false;
+    $n = strlen($bin);
+    $arq = hv_bases_dir() . "/faixas-$lista-" . ($n === 4 ? 'v4' : 'v6') . '.bin';
+    $tam = @filesize($arq);
+    if (!$tam || !($fh = @fopen($arq, 'rb'))) return $cache[$chave] = false;
+    $reg = 2 * $n;
+    $lo = 0; $hi = intdiv($tam, $reg) - 1; $achou = false;
+    while ($lo <= $hi) {
+        $mid = intdiv($lo + $hi, 2);
+        fseek($fh, $mid * $reg);
+        $r = fread($fh, $reg);
+        if (strlen($r) !== $reg) break;
+        $ini = substr($r, 0, $n); $fim = substr($r, $n);
+        if (strcmp($bin, $ini) < 0) $hi = $mid - 1;
+        elseif (strcmp($bin, $fim) > 0) $lo = $mid + 1;
+        else { $achou = true; break; }
+    }
+    fclose($fh);
+    return $cache[$chave] = $achou;
 }
 
 /** "Londrina, PR" (Brasil) ou "Cidade, País". Vazio se não houver base ou o IP não for encontrado. */
@@ -311,19 +396,7 @@ function hv_geo_dados(string $ip): array
     static $leitor = false, $cache = [];
     $vazio = ['texto' => '', 'cidade' => '', 'pais' => ''];
     if (isset($cache[$ip])) return $cache[$ip];
-    if ($leitor === false) {
-        $leitor = null;
-        $arq = hv_geo_arquivo();
-        if (is_file($arq)) {
-            spl_autoload_register(function (string $classe): void {
-                if (str_starts_with($classe, 'MaxMind\\Db\\')) {
-                    $f = __DIR__ . '/vendor/' . str_replace('\\', '/', $classe) . '.php';
-                    if (is_file($f)) require $f;
-                }
-            });
-            try { $leitor = new MaxMind\Db\Reader($arq); } catch (Throwable $e) { error_log('Hidro PR geo: ' . $e->getMessage()); }
-        }
-    }
+    if ($leitor === false) $leitor = hv_mmdb(hv_geo_arquivo());
     if (!$leitor) return $cache[$ip] = $vazio;
     try { $d = $leitor->get($ip); } catch (Throwable $e) { $d = null; }
     if (!is_array($d)) return $cache[$ip] = $vazio;
@@ -430,4 +503,48 @@ function hv_cliques_por_dia(int $dias, array $susp): array
         if ($v['conv']) $out[$d][2]++;
     }
     return $out;
+}
+
+/* ---------- Exclusão automática (script do Google Ads) ---------- */
+
+const HV_LIMITE_IPS_CAMPANHA = 500;
+
+function hv_ajuste(string $chave, ?string $padrao = null): ?string
+{
+    $v = hv_q('SELECT valor FROM ajustes WHERE chave=?', [$chave])->fetchColumn();
+    return $v === false ? $padrao : (string)$v;
+}
+
+function hv_salvar_ajuste(string $chave, string $valor): void
+{
+    hv_q('INSERT OR REPLACE INTO ajustes (chave, valor) VALUES (?,?)', [$chave, $valor]);
+}
+
+/** Ajustes de estrutura do banco feitos depois da primeira versão. */
+function hv_migrar(): void
+{
+    $cols = array_column(hv_q('PRAGMA table_info(excluidos)')->fetchAll(), 'name');
+    if (!in_array('origem', $cols, true)) hv_q("ALTER TABLE excluidos ADD COLUMN origem TEXT NOT NULL DEFAULT 'manual'");
+}
+
+/**
+ * IPs que o script deve excluir agora, do mais grave para o menos grave.
+ * Regra: suspeita alta, clicou no anúncio nos últimos 7 dias, ainda não excluído, não é robô do Google.
+ * IP compartilhado (celular/CGNAT) só entra em caso extremo: muitos cliques em 24 h, sem interação e sem contato.
+ */
+function hv_ips_para_excluir(): array
+{
+    $limiar = max(5, (int)hv_ajuste('auto_limiar_compartilhado', '20'));
+    $lista = [];
+    foreach (hv_analisar_ips(time() - 7 * 86400) as $i) {
+        if ($i['nivel'] !== 'alto' || $i['excluido'] || (int)$i['cliques_ads'] < 1) continue;
+        if ($i['compartilhado']) {
+            $comJs = (int)$i['visitas'] - (int)$i['sem_js'];
+            $semInteracao = $comJs === 0 || (int)$i['sem_interacao'] === $comJs;
+            if (!((int)$i['cliques24'] >= $limiar && $semInteracao && (int)$i['contatos'] === 0)) continue;
+        }
+        $lista[] = $i;
+    }
+    usort($lista, fn($a, $b) => [-$a['pontos'], -$a['cliques_ads']] <=> [-$b['pontos'], -$b['cliques_ads']]);
+    return array_column($lista, 'ip');
 }

@@ -42,3 +42,12 @@
 document.querySelectorAll('tr.clicavel').forEach(tr => tr.addEventListener('click', e => {
   if (!e.target.closest('a')) location.href = tr.dataset.href;
 }));
+(() => {
+  const b = document.getElementById('copiar-script');
+  if (!b) return;
+  b.addEventListener('click', async () => {
+    const t = document.getElementById('script');
+    try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand('copy'); }
+    document.getElementById('script-ok').textContent = 'Script copiado. Agora cole no Google Ads.';
+  });
+})();
