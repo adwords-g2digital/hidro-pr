@@ -59,7 +59,7 @@ jobs:
       - name: Atualizar bases (localização, dono do IP, faixas de datacenter e VPN), mensal
         timeout-minutes: 45
         run: |
-          set -uo pipefail
+          set +e -uo pipefail  # o Actions usa bash -e; aqui tratamos cada falha à mão
           # Comandos FTP sempre por heredoc/<<< e com limite de tempo (lftp -e travou no Actions).
           ftp() { timeout "$1" lftp --env-password -u "$FTP_USER" "$FTP_NOME_TLS" <<< "set cmd:fail-exit false
           $2
