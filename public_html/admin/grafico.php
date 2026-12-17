@@ -14,7 +14,7 @@ $barra = max(4, $larg - 6);
 $y = fn($v) => $topo + ($H - $topo - $base) * (1 - $v / $teto);
 $totais = array_reduce($porDia, fn($c, $d) => [$c[0] + $d[0], $c[1] + $d[1], $c[2] + $d[2]], [0, 0, 0]);
 ?>
-<section class="grafico">
+<section class="grafico" id="grafico">
   <div class="grafico-topo">
     <h2>Cliques do anúncio, últimos 30 dias</h2>
     <ul class="legenda">
@@ -33,8 +33,9 @@ $totais = array_reduce($porDia, fn($c, $d) => [$c[0] + $d[0], $c[1] + $d[1], $c[
         $ok = $tot - $sus;
         $dt = DateTime::createFromFormat('Y-m-d', $dia);
         $rotulo = $dt->format('d/m');
+        $semana = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][(int)$dt->format('w')];
         $dica = "$rotulo: $tot clique(s) do anúncio, $sus suspeito(s), $conv conversão(ões)"; ?>
-      <g class="dia" tabindex="0">
+      <g class="dia" tabindex="0" data-data="<?= h($semana . ', ' . $rotulo . ($i === $n - 1 ? ' (hoje)' : '')) ?>" data-total="<?= $tot ?>" data-susp="<?= $sus ?>" data-conv="<?= $conv ?>">
         <title><?= h($dica) ?></title>
         <rect x="<?= round($esq + $i * $larg, 1) ?>" y="<?= $topo ?>" width="<?= round($larg, 1) ?>" height="<?= $H - $topo - $base ?>" class="alvo"/>
         <?php if ($ok > 0 && $sus > 0): ?>
@@ -54,5 +55,6 @@ $totais = array_reduce($porDia, fn($c, $d) => [$c[0] + $d[0], $c[1] + $d[1], $c[
       </g>
     <?php $i++; endforeach ?>
   </svg>
+  <div class="dica-grafico" id="dica-grafico" hidden></div>
   <p class="dica">Passe o mouse (ou toque) em um dia para ver os números. Um clique é "suspeito" quando o IP dele está com suspeita alta ou média.</p>
 </section>

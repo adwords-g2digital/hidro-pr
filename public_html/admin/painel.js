@@ -51,3 +51,29 @@ document.querySelectorAll('tr.clicavel').forEach(tr => tr.addEventListener('clic
     document.getElementById('script-ok').textContent = 'Script copiado. Agora cole no Google Ads.';
   });
 })();
+(() => {
+  const g = document.getElementById('grafico'), dica = document.getElementById('dica-grafico');
+  if (!g || !dica) return;
+  g.querySelectorAll('g.dia title').forEach(t => t.remove()); // usa a caixa própria no lugar da dica lenta do navegador
+  const mostrar = dia => {
+    const d = dia.dataset;
+    dica.innerHTML = '';
+    const linha = (txt, cls) => { const p = document.createElement('div'); p.textContent = txt; if (cls) p.className = cls; dica.appendChild(p); };
+    linha(d.data, 'dg-data');
+    linha(`${d.total} clique(s) do anúncio`);
+    linha(`${d.susp} suspeito(s)`, 'dg-susp');
+    linha(`${d.conv} conversão(ões)`, 'dg-conv');
+    dica.hidden = false;
+    const caixa = g.getBoundingClientRect(), barra = dia.querySelector('.alvo').getBoundingClientRect();
+    let x = barra.left + barra.width / 2 - caixa.left - dica.offsetWidth / 2;
+    x = Math.max(4, Math.min(x, caixa.width - dica.offsetWidth - 4));
+    dica.style.left = x + 'px';
+    dica.style.top = (barra.top - caixa.top + 4) + 'px';
+  };
+  g.querySelectorAll('g.dia').forEach(dia => {
+    dia.addEventListener('mouseenter', () => mostrar(dia));
+    dia.addEventListener('focus', () => mostrar(dia));
+    dia.addEventListener('click', () => mostrar(dia));
+  });
+  g.querySelector('svg').addEventListener('mouseleave', () => { dica.hidden = true; });
+})();

@@ -161,7 +161,7 @@ function topo(string $titulo): void
 { ?><!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title><?= h($titulo) ?> · Hidro PR</title>
-<link rel="stylesheet" href="painel.css?v=8"></head><body>
+<link rel="stylesheet" href="painel.css?v=9"></head><body>
 <?php }
 
 if (!$logado) {
@@ -519,5 +519,5 @@ topo('Painel'); ?>
 <?php endif ?>
 <p class="rodape"><?php if (!hv_geo_disponivel()): ?>A localização dos IPs aparece depois que a base de localização for instalada pela publicação automática. <?php endif ?><a href="https://db-ip.com" rel="noopener" target="_blank">IP Geolocation by DB-IP</a> · a localização é aproximada (em celular costuma mostrar a cidade da central da operadora).</p>
 </main>
-<script src="painel.js?v=3"></script>
+<script src="painel.js?v=4"></script>
 </body></html>

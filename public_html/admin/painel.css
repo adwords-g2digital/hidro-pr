@@ -52,3 +52,5 @@ tr.divisoria td{background:#f1f5f9;font-weight:700;font-size:12px;text-transform
 textarea.script{width:100%;font:12px/1.4 ui-monospace,Consolas,monospace;padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc}
 button.link-escuro{background:none;color:#0b5cad;padding:0;text-decoration:underline;font-size:inherit}
 label input[type=number]{max-width:120px}
+.grafico{position:relative}.dica-grafico{position:absolute;pointer-events:none;background:#061a40;color:#fff;border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.5;box-shadow:0 4px 14px #0003;white-space:nowrap;z-index:5}
+.dica-grafico .dg-data{font-weight:700;font-size:13px}.dica-grafico .dg-susp{color:#ffb38a}.dica-grafico .dg-conv{color:#8ee3a5}
