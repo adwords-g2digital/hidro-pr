@@ -184,7 +184,7 @@ if (!$logado) {
 hv_limpar_antigos();
 $dias = in_array((int)($_GET['dias'] ?? 7), [1, 7, 30, 90], true) ? (int)($_GET['dias'] ?? 7) : 7;
 $desde = time() - $dias * 86400;
-$abasPermitidas = $ehAdmin ? ['ips', 'visitas', 'campanhas', 'area', 'auto', 'ajuda', 'conta'] : ['ips', 'visitas', 'campanhas'];
+$abasPermitidas = $ehAdmin ? ['ips', 'excluidos', 'visitas', 'campanhas', 'area', 'auto', 'ajuda', 'conta'] : ['ips', 'excluidos', 'visitas', 'campanhas'];
 $aba = in_array($_GET['aba'] ?? '', $abasPermitidas, true) ? $_GET['aba'] : 'ips';
 $ipDetalhe = filter_var($_GET['ip'] ?? '', FILTER_VALIDATE_IP) ?: '';
 
@@ -229,7 +229,7 @@ topo('Painel'); ?>
 <?php if ($msg): ?><p class="alerta ok"><?= h($msg) ?></p><?php endif ?>
 <?php if ($erro): ?><p class="alerta erro"><?= h($erro) ?></p><?php endif ?>
 
-<?php if (in_array($aba, ['ips', 'visitas', 'campanhas'], true) && !$ipDetalhe): ?>
+<?php if (in_array($aba, ['ips', 'excluidos', 'visitas', 'campanhas'], true) && !$ipDetalhe): ?>
 <section class="cards">
   <div><span><?= (int)$hojeDados[0] ?></span>cliques do anúncio hoje</div>
   <div class="ruim"><span><?= (int)$hojeDados[1] ?> <small><?= $pct((int)$hojeDados[1], (int)$hojeDados[0]) ?></small></span>suspeitos hoje</div>
@@ -243,6 +243,7 @@ topo('Painel'); ?>
 
 <nav class="abas">
   <a href="<?= h($url(['aba' => 'ips', 'ip' => null])) ?>" class="<?= $aba === 'ips' && !$ipDetalhe ? 'ativo' : '' ?>">IPs suspeitos</a>
+  <a href="<?= h($url(['aba' => 'excluidos', 'ip' => null, 'pag' => null])) ?>" class="<?= $aba === 'excluidos' ? 'ativo' : '' ?>">Já excluídos no Google Ads</a>
   <a href="<?= h($url(['aba' => 'visitas', 'ip' => null])) ?>" class="<?= $aba === 'visitas' ? 'ativo' : '' ?>">Todas as visitas</a>
   <a href="<?= h($url(['aba' => 'campanhas', 'ip' => null])) ?>" class="<?= $aba === 'campanhas' ? 'ativo' : '' ?>">Campanhas e palavras</a>
   <?php if ($ehAdmin): ?>
@@ -251,7 +252,7 @@ topo('Painel'); ?>
   <a href="<?= h($url(['aba' => 'ajuda', 'ip' => null])) ?>" class="<?= $aba === 'ajuda' ? 'ativo' : '' ?>">Como usar</a>
   <a href="<?= h($url(['aba' => 'conta', 'ip' => null])) ?>" class="<?= $aba === 'conta' ? 'ativo' : '' ?>">Usuários e senha</a>
   <?php endif ?>
-  <?php if (in_array($aba, ['ips', 'visitas', 'campanhas'], true) || $ipDetalhe): ?>
+  <?php if (in_array($aba, ['ips', 'excluidos', 'visitas', 'campanhas'], true) || $ipDetalhe): ?>
   <a href="?<?= h((string)($_SERVER['QUERY_STRING'] ?? '')) ?>" class="atualizar" title="Recarregar visitas e IPs mantendo a aba e os filtros">🔄 Atualizar</a>
   <span class="atualizado">atualizado às <?= (new DateTime('now', new DateTimeZone(HV_TZ)))->format('H:i') ?></span>
   <?php endif ?>
@@ -267,8 +268,12 @@ topo('Painel'); ?>
   <?php if ($info && $info['compartilhado']): ?><p class="alerta aviso">⚠ Este IP parece ser compartilhado (operadora de celular ou internet com CGNAT). Bloquear pode impedir que clientes reais vejam o anúncio.</p><?php endif ?>
   <?php $lista = $vs; include __DIR__ . '/tabela-visitas.php'; ?>
 
-<?php elseif ($aba === 'ips'): ?>
-  <p class="dica">Marcados automaticamente: IPs de suspeita <b>alta</b> que ainda não foram excluídos e não parecem compartilhados. Revise, clique em <b>Copiar lista</b> e cole em Google Ads › Campanha › Configurações › Exclusões de IP (até 500 por campanha).<?php if ($ehAdmin): ?> Depois clique em <b>Marcar como excluídos</b> para eles não aparecerem de novo na próxima lista.<?php endif ?></p>
+<?php elseif ($aba === 'ips' || $aba === 'excluidos'): ?>
+  <?php if ($aba === 'excluidos'): ?>
+  <p class="dica">IPs já excluídos nas campanhas do Google Ads (marcados por você ou pelo script automático), 10 por página. Para um IP voltar à lista de suspeitos, marque e clique em <b>Desmarcar</b>.</p>
+  <?php else: ?>
+  <p class="dica">Marcados automaticamente: IPs de suspeita <b>alta</b> que ainda não foram excluídos e não parecem compartilhados. Revise, clique em <b>Copiar lista</b> e cole em Google Ads › Campanha › Configurações › Exclusões de IP (até 500 por campanha).<?php if ($ehAdmin): ?> Depois clique em <b>Marcar como excluídos</b> para eles irem para a aba Já excluídos.<?php endif ?></p>
+  <?php endif ?>
   <?php if ($naoChecados > 0): ?><p class="dica">Ainda falta verificar o provedor de <?= $naoChecados ?> IP(s). Recarregue a página para verificar mais 12.</p><?php endif ?>
   <form method="post" id="form-ips">
     <input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>">
@@ -276,8 +281,8 @@ topo('Painel'); ?>
       <button type="button" id="copiar">📋 Copiar lista para o Google Ads</button>
       <label class="check"><input type="checkbox" id="agrupar"> Agrupar faixas (ex.: 201.10.20.*) quando houver 3+ IPs suspeitos da mesma faixa</label>
       <?php if ($ehAdmin): ?>
-      <button name="acao" value="marcar" class="sec">Marcar como excluídos</button>
-      <button name="acao" value="desmarcar" class="sec">Desmarcar</button>
+      <?php if ($aba === 'ips'): ?><button name="acao" value="marcar" class="sec">Marcar como excluídos</button><?php endif ?>
+      <?php if ($aba === 'excluidos'): ?><button name="acao" value="desmarcar" class="sec">Desmarcar</button><?php endif ?>
       <?php endif ?>
       <span id="contagem"></span>
     </div>
@@ -293,11 +298,11 @@ topo('Painel'); ?>
       $porPag = 10;
       $totPag = max(1, (int)ceil(count($jaExcl) / $porPag));
       $pag = max(1, min($totPag, (int)($_GET['pag'] ?? 1)));
-      $listaIps = array_merge($pendentes, array_slice($jaExcl, ($pag - 1) * $porPag, $porPag));
-      $divisoria = false; foreach ($listaIps as $i):
-          if ($i['excluido'] && !$divisoria): $divisoria = true; ?>
-        <tr class="divisoria" id="excluidos"><td colspan="11">Já excluídos no Google Ads (<?= count($jaExcl) ?>)</td></tr>
+      $listaIps = $aba === 'excluidos' ? array_slice($jaExcl, ($pag - 1) * $porPag, $porPag) : $pendentes;
+      if (!$listaIps): ?>
+        <tr><td colspan="11"><?= $aba === 'excluidos' ? 'Nenhum IP excluído no período.' : 'Nenhum IP pendente no período.' ?></td></tr>
       <?php endif;
+      foreach ($listaIps as $i):
           $auto = $i['nivel'] === 'alto' && !$i['excluido'] && !$i['compartilhado']; ?>
         <tr class="<?= $i['excluido'] ? 'excluido' : '' ?>">
           <td><input type="checkbox" name="ips[]" value="<?= h($i['ip']) ?>" <?= $i['compartilhado'] ? 'data-compartilhado="1"' : '' ?> <?= $auto ? 'checked' : '' ?>></td>
@@ -317,10 +322,10 @@ topo('Painel'); ?>
       <?php endforeach ?>
       </tbody>
     </table></div>
-    <?php if ($totPag > 1):
-        $lk = fn(int $p) => h($url(['pag' => $p > 1 ? $p : null])) . '#excluidos'; ?>
+    <?php if ($aba === 'excluidos' && $totPag > 1):
+        $lk = fn(int $p) => h($url(['pag' => $p > 1 ? $p : null])); ?>
     <nav class="paginas" aria-label="Páginas dos IPs já excluídos">
-      <span>Já excluídos: página <?= $pag ?> de <?= $totPag ?></span>
+      <span><?= count($jaExcl) ?> IPs · página <?= $pag ?> de <?= $totPag ?></span>
       <?php if ($pag > 1): ?><a href="<?= $lk($pag - 1) ?>">‹ Anterior</a><?php endif ?>
       <?php for ($p = 1; $p <= $totPag; $p++):
           if ($totPag > 9 && $p !== 1 && $p !== $totPag && abs($p - $pag) > 2) { if (abs($p - $pag) === 3) echo '<span>…</span>'; continue; } ?>
