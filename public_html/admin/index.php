@@ -161,7 +161,7 @@ function topo(string $titulo): void
 { ?><!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title><?= h($titulo) ?> · Hidro PR</title>
-<link rel="stylesheet" href="painel.css?v=10"></head><body>
+<link rel="stylesheet" href="painel.css?v=11"></head><body>
 <?php }
 
 if (!$logado) {
@@ -362,10 +362,11 @@ topo('Painel'); ?>
     $local = is_string($_GET['local'] ?? null) && isset($locais[$_GET['local']]) ? $_GET['local'] : '';
     if ($local !== '') $todas = array_values(array_filter($todas, fn($v) => (hv_geo($v['ip']) ?: '(desconhecida)') === $local));
     $lista = array_slice($todas, 0, 500);
+    $agrupar = !empty($_GET['agrupar']);
     $opcoes = fn(string $col) => hv_q("SELECT DISTINCT $col FROM visitas WHERE ts >= ? AND $col != '' ORDER BY $col LIMIT 300", [$desde])->fetchAll(PDO::FETCH_COLUMN); ?>
   <p class="filtros">Origem:
-    <a href="<?= h($url(['origem' => null])) ?>" class="<?= $origem === '' ? 'ativo' : '' ?>">todas</a>
-    <?php foreach ($nomesOrigem as $k => $n): ?><a href="<?= h($url(['origem' => $k])) ?>" class="<?= $origem === $k ? 'ativo' : '' ?>"><?= h($n) ?></a><?php endforeach ?>
+    <a href="<?= h($url(['origem' => null, 'agrupar' => $agrupar ? 1 : null])) ?>" class="<?= $origem === '' ? 'ativo' : '' ?>">todas</a>
+    <?php foreach ($nomesOrigem as $k => $n): ?><a href="<?= h($url(['origem' => $k, 'agrupar' => $agrupar ? 1 : null])) ?>" class="<?= $origem === $k ? 'ativo' : '' ?>"><?= h($n) ?></a><?php endforeach ?>
   </p>
   <form method="get" class="filtros-form">
     <input type="hidden" name="dias" value="<?= $dias ?>"><input type="hidden" name="aba" value="visitas">
@@ -378,10 +379,53 @@ topo('Painel'); ?>
       <?php foreach (['' => 'todos', 'conversao' => 'só conversões', 'sem_contato' => 'sem contato', 'suspeito' => 'só suspeitos', 'fora' => 'fora da área'] as $k => $n): ?><option value="<?= $k ?>" <?= $k === $resultado ? 'selected' : '' ?>><?= $n ?></option><?php endforeach ?>
     </select></label>
     <button>Filtrar</button>
-    <?php if ($resultado !== '' || $local !== '' || array_filter($f)): ?><a href="<?= h('?' . http_build_query(array_filter(['dias' => $dias, 'aba' => 'visitas', 'origem' => $origem]))) ?>">limpar filtros</a><?php endif ?>
+    <label class="check agrupar-ip"><input type="checkbox" name="agrupar" value="1" <?= $agrupar ? 'checked' : '' ?> onchange="this.form.submit()"> Agrupar o mesmo IP</label>
+    <?php if ($resultado !== '' || $local !== '' || array_filter($f)): ?><a href="<?= h('?' . http_build_query(array_filter(['dias' => $dias, 'aba' => 'visitas', 'origem' => $origem, 'agrupar' => $agrupar ? 1 : null]))) ?>">limpar filtros</a><?php endif ?>
   </form>
+  <?php if ($agrupar):
+      $porIp = [];
+      foreach ($todas as $v) {
+          $g = &$porIp[$v['ip']];
+          $g ??= ['ip' => $v['ip'], 'visitas' => 0, 'primeira' => $v['ts'], 'ultima' => $v['ts'], 'ads' => 0, 'origens' => [], 'disp' => [], 'tempo' => 0, 'comjs' => 0, 'inter' => 0, 'conv' => 0, 'palavras' => []];
+          $g['visitas']++;
+          $g['primeira'] = min($g['primeira'], $v['ts']); $g['ultima'] = max($g['ultima'], $v['ts']);
+          if ($v['origem'] === 'google_ads') $g['ads']++;
+          $g['origens'][$nomesOrigem[$v['origem']] ?? $v['origem']] = 1;
+          $g['disp'][$v['dispositivo']] = 1;
+          if ($v['js']) { $g['comjs']++; $g['tempo'] += (int)$v['duracao_ms']; $g['inter'] += (int)$v['interacoes']; }
+          if ($v['whatsapp'] + $v['ligacao'] + $v['formulario'] > 0) $g['conv']++;
+          if ($v['palavra'] !== '') $g['palavras'][$v['palavra']] = 1;
+          unset($g);
+      }
+      usort($porIp, fn($a, $b) => [$b['visitas'], $b['ultima']] <=> [$a['visitas'], $a['ultima']]);
+      $porIp = array_slice($porIp, 0, 500); ?>
+  <p class="dica"><?= count($todas) >= 3000 ? 'Mais de 3000' : count($todas) ?> visita(s) de <?= count($porIp) ?> IP(s), agrupadas por IP (mais visitas primeiro). Clique no IP para ver cada visita.</p>
+  <div class="rolagem"><table>
+    <thead><tr><th>IP</th><th>Localização</th><th>Visitas</th><th>Cliques Ads</th><th>Primeira / última</th><th>Origem</th><th>Dispositivo</th><th>Tempo médio</th><th>Interações</th><th>Contato</th><th>Palavras-chave</th><th>Observações</th></tr></thead>
+    <tbody>
+    <?php foreach ($porIp as $g): ?>
+      <tr class="<?= $g['conv'] ? 'conversao' : (isset($susp[$g['ip']]) ? 'suspeita' : '') ?>">
+        <td><a href="<?= h($url(['ip' => $g['ip']])) ?>"><?= h($g['ip']) ?></a><?= isset($origensExcl[$g['ip']]) ? ' <small class="tag">já excluído</small>' : '' ?></td>
+        <td class="peq"><?= h(hv_geo($g['ip'])) ?: '—' ?></td>
+        <td><b><?= $g['visitas'] ?></b></td>
+        <td><?= $g['ads'] ?></td>
+        <td class="peq"><?= hv_data((int)$g['primeira']) ?><?= $g['primeira'] !== $g['ultima'] ? '<br>' . hv_data((int)$g['ultima']) : '' ?></td>
+        <td class="peq"><?= h(implode(', ', array_keys($g['origens']))) ?></td>
+        <td class="peq"><?= h(implode(', ', array_keys($g['disp']))) ?></td>
+        <td><?= $g['comjs'] ? number_format($g['tempo'] / $g['comjs'] / 1000, 1, ',', '') . ' s' : '—' ?></td>
+        <td><?= $g['comjs'] ? $g['inter'] : '—' ?></td>
+        <td class="bom-txt"><?= $g['conv'] ? $g['conv'] . 'x' : '' ?></td>
+        <td class="peq"><?= h(implode(', ', array_slice(array_keys($g['palavras']), 0, 5))) ?></td>
+        <td class="peq"><?= implode('; ', array_filter([isset($susp[$g['ip']]) ? 'IP suspeito' : '', hv_fora_area($g['ip']) ? 'fora da área' : ''])) ?></td>
+      </tr>
+    <?php endforeach ?>
+    <?php if (!$porIp): ?><tr><td colspan="12">Nenhuma visita no período.</td></tr><?php endif ?>
+    </tbody>
+  </table></div>
+  <?php else: ?>
   <p class="dica"><?= count($todas) >= 3000 ? 'Mais de 3000' : count($todas) ?> visita(s) encontradas<?= count($todas) > 500 ? '; mostrando as 500 mais recentes' : '' ?>. Linhas verdes = conversão (chamou no WhatsApp, ligou ou enviou formulário).</p>
   <?php include __DIR__ . '/tabela-visitas.php'; ?>
+  <?php endif ?>
 
 <?php elseif ($aba === 'campanhas'):
     $grupos = [];
