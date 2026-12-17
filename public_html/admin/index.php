@@ -352,6 +352,15 @@ topo('Painel'); ?>
     $todas = hv_q('SELECT * FROM visitas WHERE ' . implode(' AND ', $where) . ' ORDER BY ts DESC LIMIT 3000', $par)->fetchAll();
     if ($resultado === 'suspeito') $todas = array_values(array_filter($todas, fn($v) => isset($susp[$v['ip']])));
     if ($resultado === 'fora') $todas = array_values(array_filter($todas, fn($v) => hv_fora_area($v['ip'])));
+    // Localização: opções tiradas das visitas do período (com a quantidade de visitas de cada uma).
+    $locais = [];
+    foreach (hv_q('SELECT ip, COUNT(*) c FROM visitas WHERE ts >= ? GROUP BY ip', [$desde]) as $lv) {
+        $nomeLocal = hv_geo($lv['ip']) ?: '(desconhecida)';
+        $locais[$nomeLocal] = ($locais[$nomeLocal] ?? 0) + (int)$lv['c'];
+    }
+    arsort($locais);
+    $local = is_string($_GET['local'] ?? null) && isset($locais[$_GET['local']]) ? $_GET['local'] : '';
+    if ($local !== '') $todas = array_values(array_filter($todas, fn($v) => (hv_geo($v['ip']) ?: '(desconhecida)') === $local));
     $lista = array_slice($todas, 0, 500);
     $opcoes = fn(string $col) => hv_q("SELECT DISTINCT $col FROM visitas WHERE ts >= ? AND $col != '' ORDER BY $col LIMIT 300", [$desde])->fetchAll(PDO::FETCH_COLUMN); ?>
   <p class="filtros">Origem:
@@ -364,11 +373,12 @@ topo('Painel'); ?>
     <label>Campanha<select name="campanha"><option value="">todas</option><?php foreach ($opcoes('campanha') as $o): ?><option <?= $o === $f['campanha'] ? 'selected' : '' ?>><?= h($o) ?></option><?php endforeach ?></select></label>
     <label>Palavra-chave<select name="palavra"><option value="">todas</option><?php foreach ($opcoes('palavra') as $o): ?><option <?= $o === $f['palavra'] ? 'selected' : '' ?>><?= h($o) ?></option><?php endforeach ?></select></label>
     <label>Rede<select name="rede"><option value="">todas</option><?php foreach ($opcoes('rede') as $o): ?><option value="<?= h($o) ?>" <?= $o === $f['rede'] ? 'selected' : '' ?>><?= h(hv_nome_rede($o)) ?></option><?php endforeach ?></select></label>
+    <label>Localização<select name="local"><option value="">todas</option><?php foreach ($locais as $nomeLocal => $qtd): ?><option value="<?= h($nomeLocal) ?>" <?= $nomeLocal === $local ? 'selected' : '' ?>><?= h($nomeLocal) ?> (<?= $qtd ?>)</option><?php endforeach ?></select></label>
     <label>Resultado<select name="resultado">
       <?php foreach (['' => 'todos', 'conversao' => 'só conversões', 'sem_contato' => 'sem contato', 'suspeito' => 'só suspeitos', 'fora' => 'fora da área'] as $k => $n): ?><option value="<?= $k ?>" <?= $k === $resultado ? 'selected' : '' ?>><?= $n ?></option><?php endforeach ?>
     </select></label>
     <button>Filtrar</button>
-    <?php if ($resultado !== '' || array_filter($f)): ?><a href="<?= h('?' . http_build_query(array_filter(['dias' => $dias, 'aba' => 'visitas', 'origem' => $origem]))) ?>">limpar filtros</a><?php endif ?>
+    <?php if ($resultado !== '' || $local !== '' || array_filter($f)): ?><a href="<?= h('?' . http_build_query(array_filter(['dias' => $dias, 'aba' => 'visitas', 'origem' => $origem]))) ?>">limpar filtros</a><?php endif ?>
   </form>
   <p class="dica"><?= count($todas) >= 3000 ? 'Mais de 3000' : count($todas) ?> visita(s) encontradas<?= count($todas) > 500 ? '; mostrando as 500 mais recentes' : '' ?>. Linhas verdes = conversão (chamou no WhatsApp, ligou ou enviou formulário).</p>
   <?php include __DIR__ . '/tabela-visitas.php'; ?>
