@@ -161,7 +161,7 @@ function topo(string $titulo): void
 { ?><!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title><?= h($titulo) ?> · Hidro PR</title>
-<link rel="stylesheet" href="painel.css?v=9"></head><body>
+<link rel="stylesheet" href="painel.css?v=10"></head><body>
 <?php }
 
 if (!$logado) {
@@ -285,10 +285,18 @@ topo('Painel'); ?>
     <div class="rolagem"><table>
       <thead><tr><th><input type="checkbox" id="todos" title="Marcar todos"></th><th>IP</th><th>Localização</th><th>Suspeita</th><th>Cliques Ads</th><th>Visitas</th><th>Tempo médio</th><th>Dispositivo</th><th>Provedor</th><th>Motivos</th><th>Última</th></tr></thead>
       <tbody>
-      <?php $divisoria = false; foreach ($ips as $i):
-          if ($i['nivel'] === 'baixo' && (int)$i['cliques_ads'] < 1) continue;
+      <?php
+      // Já excluídos: 10 por página (os ainda não excluídos aparecem todos).
+      $visiveis = array_values(array_filter($ips, fn($i) => !($i['nivel'] === 'baixo' && (int)$i['cliques_ads'] < 1)));
+      $pendentes = array_values(array_filter($visiveis, fn($i) => !$i['excluido']));
+      $jaExcl = array_values(array_filter($visiveis, fn($i) => $i['excluido']));
+      $porPag = 10;
+      $totPag = max(1, (int)ceil(count($jaExcl) / $porPag));
+      $pag = max(1, min($totPag, (int)($_GET['pag'] ?? 1)));
+      $listaIps = array_merge($pendentes, array_slice($jaExcl, ($pag - 1) * $porPag, $porPag));
+      $divisoria = false; foreach ($listaIps as $i):
           if ($i['excluido'] && !$divisoria): $divisoria = true; ?>
-        <tr class="divisoria"><td colspan="11">Já excluídos no Google Ads</td></tr>
+        <tr class="divisoria" id="excluidos"><td colspan="11">Já excluídos no Google Ads (<?= count($jaExcl) ?>)</td></tr>
       <?php endif;
           $auto = $i['nivel'] === 'alto' && !$i['excluido'] && !$i['compartilhado']; ?>
         <tr class="<?= $i['excluido'] ? 'excluido' : '' ?>">
@@ -309,6 +317,18 @@ topo('Painel'); ?>
       <?php endforeach ?>
       </tbody>
     </table></div>
+    <?php if ($totPag > 1):
+        $lk = fn(int $p) => h($url(['pag' => $p > 1 ? $p : null])) . '#excluidos'; ?>
+    <nav class="paginas" aria-label="Páginas dos IPs já excluídos">
+      <span>Já excluídos: página <?= $pag ?> de <?= $totPag ?></span>
+      <?php if ($pag > 1): ?><a href="<?= $lk($pag - 1) ?>">‹ Anterior</a><?php endif ?>
+      <?php for ($p = 1; $p <= $totPag; $p++):
+          if ($totPag > 9 && $p !== 1 && $p !== $totPag && abs($p - $pag) > 2) { if (abs($p - $pag) === 3) echo '<span>…</span>'; continue; } ?>
+        <a href="<?= $lk($p) ?>" class="<?= $p === $pag ? 'ativo' : '' ?>"><?= $p ?></a>
+      <?php endfor ?>
+      <?php if ($pag < $totPag): ?><a href="<?= $lk($pag + 1) ?>">Próxima ›</a><?php endif ?>
+    </nav>
+    <?php endif ?>
   </form>
 
 <?php elseif ($aba === 'visitas'):

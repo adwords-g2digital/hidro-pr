@@ -54,3 +54,4 @@ button.link-escuro{background:none;color:#0b5cad;padding:0;text-decoration:under
 label input[type=number]{max-width:120px}
 .grafico{position:relative}.dica-grafico{position:absolute;pointer-events:none;background:#061a40;color:#fff;border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.5;box-shadow:0 4px 14px #0003;white-space:nowrap;z-index:5}
 .dica-grafico .dg-data{font-weight:700;font-size:13px}.dica-grafico .dg-susp{color:#ffb38a}.dica-grafico .dg-conv{color:#8ee3a5}
+.paginas{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:12px 0}.paginas a{padding:5px 10px;border-radius:6px;background:#fff;border:1px solid #d8dee9;text-decoration:none}.paginas a.ativo{background:#061a40;color:#fff;border-color:#061a40}.paginas span{color:#64748b;font-size:13px;margin-right:6px}
